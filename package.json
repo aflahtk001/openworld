@@ -1,0 +1,21 @@
+{
+  "name": "veil-of-lanterns",
+  "private": true,
+  "version": "1.0.0",
+  "type": "module",
+  "scripts": {
+    "dev": "node build.mjs && node server.js",
+    "start": "node server.js",
+    "build": "node build.mjs"
+  },
+  "dependencies": {
+    "@fontsource/cinzel": "^5.2.5",
+    "@fontsource/nunito-sans": "^5.2.5",
+    "socket.io": "^4.8.4",
+    "socket.io-client": "^4.8.4",
+    "three": "0.180.0"
+  },
+  "devDependencies": {
+    "esbuild": "^0.25.0"
+  }
+}

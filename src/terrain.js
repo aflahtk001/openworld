@@ -1,0 +1,392 @@
+import * as T from 'three'
+import { abs, clamp, cos, hypot, max, min, pi, sin, paint, rand } from './art.js'
+
+export const bounds = { west: -384, east: 408, north: -312, south: 303 }
+export const snowOffset = { x: 135, z: -104 }
+export const summit = { x: -54, z: 186 }
+export const trailhead = { x: -54, z: 283 }
+export const lakes = [
+  { x: -254, z: -46, w: 73, d: 50 },
+  { x: 111, z: 133, w: 83, d: 56 },
+  { x: -229, z: 144, w: 27, d: 22 },
+  { x: -155, z: -203, w: 58, d: 45 },
+  { x: 307, z: 78, w: 34, d: 50 },
+]
+export const settlements = [
+  { x: -255, z: 42, level: 4, radius: 38 },
+  { x: 248, z: 202, level: 6, radius: 40 },
+  { x: 47, z: -216, level: 6, radius: 32 },
+]
+export const cottages = [
+  { x: -323, z: -147, level: 7, radius: 10, name: 'Pine Lodge', style: 'cabin' },
+  { x: -165, z: 71, level: 6, radius: 11, name: 'Maple Cabin', style: 'cabin' },
+  { x: 331, z: -31, level: 8, radius: 11, name: 'Hilltop Cottage', style: 'round' },
+  { x: 80, z: 239, level: 6, radius: 11, name: 'Sunmirror Farm', style: 'farm' },
+  { x: -283, z: 240, level: 5, radius: 11, name: 'Clover Cottage', style: 'round' },
+  { x: 145, z: -261, level: 8, radius: 11, name: 'Northwind Lodge', style: 'cabin' },
+]
+export const camps = [
+  { x: -226, z: 173, level: 2, radius: 6 },
+  { x: 281, z: 39, level: 3, radius: 6 },
+  { x: -146, z: -149, level: 3, radius: 7 },
+]
+const clearings = [...settlements, ...cottages, ...camps]
+export const roads = [
+  [
+    [66, -10],
+    [94, -10],
+    [131, -36],
+    [172, -41],
+    [195, -64],
+    [238, -69],
+    [238, -85],
+  ],
+  [
+    [-105, -5],
+    [-133, 8],
+    [-169, 31],
+    [-211, 31],
+    [-232, 49],
+    [-282, 49],
+    [-330, 63],
+  ],
+  [
+    [-255, 62],
+    [-269, 85],
+    [-278, 130],
+    [-263, 175],
+    [-220, 189],
+    [-164, 212],
+    [-128, 259],
+    [-79, 287],
+    [-54, 287],
+  ],
+  [
+    [-221, 189],
+    [-222, 173],
+  ],
+  [
+    [0, 84],
+    [-2, 101],
+    [-39, 121],
+    [-108, 122],
+    [-141, 154],
+    [-164, 212],
+  ],
+  [
+    [0, 84],
+    [9, 102],
+    [22, 126],
+    [22, 164],
+    [49, 209],
+    [111, 216],
+    [159, 204],
+    [206, 207],
+    [248, 209],
+  ],
+  [
+    [238, -80],
+    [240, -45],
+    [214, 15],
+    [232, 56],
+    [207, 137],
+    [216, 174],
+    [222, 208],
+    [248, 209],
+    [279, 209],
+    [335, 174],
+  ],
+  [
+    [23, -69],
+    [36, -104],
+    [65, -155],
+    [89, -186],
+    [78, -210],
+    [47, -210],
+    [15, -210],
+    [-17, -210],
+    [-94, -138],
+    [-146, -149],
+  ],
+  [
+    [47, -210],
+    [127, -210],
+    [164, -181],
+    [194, -112],
+    [238, -104],
+  ],
+  [
+    [-282, 49],
+    [-337, 18],
+    [-350, -83],
+    [-317, -133],
+    [-229, -155],
+    [-181, -129],
+    [-146, -149],
+  ],
+  [
+    [-54, 287],
+    [-54, 186],
+    [-54, 178],
+  ],
+  [
+    [-255, 62],
+    [-255, 22],
+  ],
+  [
+    [248, 229],
+    [248, 183],
+  ],
+  [
+    [47, -190],
+    [47, -229],
+  ],
+]
+const segments = []
+for (const points of roads) {
+  for (let i = 1; i < points.length; i++) {
+    const [x, z] = points[i - 1],
+      dx = points[i][0] - x,
+      dz = points[i][1] - z
+    segments.push({
+      x,
+      z,
+      dx,
+      dz,
+      length: dx * dx + dz * dz,
+      west: min(x, x + dx) - 6,
+      east: max(x, x + dx) + 6,
+      north: min(z, z + dz) - 6,
+      south: max(z, z + dz) + 6,
+    })
+  }
+}
+export function roadDistance(x, z) {
+  let best = 36
+  for (const s of segments) {
+    if (x < s.west || x > s.east || z < s.north || z > s.south) continue
+    const u = x - s.x,
+      v = z - s.z
+    const t = clamp((u * s.dx + v * s.dz) / s.length, 0, 1)
+    best = min(best, (u - t * s.dx) ** 2 + (v - t * s.dz) ** 2)
+  }
+  return Math.sqrt(best)
+}
+
+const smooth = T.MathUtils.smoothstep
+const mix = T.MathUtils.lerp
+export function winter(x, z) {
+  return smooth(x, 115, 222) * (1 - smooth(z, -83, 5))
+}
+export function onMountain(x, z) {
+  return hypot(x - summit.x, (z - summit.z) * (z > summit.z ? 0.89 : 1.48)) < 102
+}
+export function atPeak(x, z) {
+  return hypot(x - summit.x, z - summit.z) < 10
+}
+function basin(x, z, cx, cz, w, d) {
+  return (hypot((x - cx) / w, (z - cz) / d) - 1) * min(w, d)
+}
+function northRiver(z) {
+  // Pass under the stone bridge and skirt the western edge of Briar Glen.
+  const river = 8 + 24 * sin((z + 210) * 0.041) + 8 * sin((z + 210) * 0.078)
+  return mix(8 - 9 * sin((z + 210) * 0.07), river, smooth(abs(z + 210), 40, 76))
+}
+function waterDistance(x, z) {
+  const ripple =
+    1.52 * sin(x * 0.117 + z * 0.087) + 1.36 * cos(z * 0.181 - x * 0.037) + 0.47 * sin(x * 0.39 + z * 0.31)
+  let bay = basin(x, z, 0, 0, 122, 104) + ripple
+  // Land narrows to three paths at the original island boundaries.
+  bay = max(
+    bay,
+    min(x - 60, 25 - abs(z + 10)),
+    min(-x - 99, 16 - abs(z + 5)),
+    min(z - 78, 18 - abs(x)),
+    min(-z - 65, 12 - abs(x - 23 + 0.38 * (z + 69))),
+  )
+  let distance = bay
+  for (const lake of lakes) {
+    distance = min(distance, basin(x, z, lake.x, lake.z, lake.w, lake.d) + ripple)
+  }
+  if (z < 0) distance = min(distance, abs(x - northRiver(z)) - 8 - 1.7 * sin(z * 0.13))
+  if (x < 0 && x > -255)
+    distance = min(distance, abs(z + 44 + sin(x * 0.052) * 10 + sin(x * 0.095) * 3) - 8.2)
+  if (z > 0 && z < 147)
+    distance = min(distance, abs(x - 93 - 15 * sin((z - 40) * 0.055)) - 10, basin(x, z, 86, 74, 19, 28))
+  if (x > 300) distance = min(distance, abs(z - 76 - 18 * sin((x - 300) * 0.05)) - 6)
+  // The castle stands on its own island beyond Snowbell.
+  const sx = x - snowOffset.x,
+    sz = z - snowOffset.z
+  distance = min(distance, max(abs(sx - 103) - 45, abs(sz + 79) - 29))
+  const coast = min(x - bounds.west, bounds.east - x, z - bounds.north, bounds.south - z)
+  return min(distance, coast - 6 + ripple * 1.55)
+}
+function elevation(x, z) {
+  const water = waterDistance(x, z)
+  const noise =
+    sin(x * 0.17 + z * 0.07) * 0.33 + cos(x * 0.06 - z * 0.119) * 0.56 + sin(z * 0.24) * cos(x * 0.27) * 0.26
+  const hills = 5.6 + sin(x * 0.035 + z * 0.017) * 2.1 + cos(z * 0.041 - x * 0.013) * 1.9 + noise
+  let h = max(-2, min(water * 0.31, hills))
+  if (water > 0) h += smooth(water, 0, 30) * max(0, sin(x * 0.029 + 1.1) * cos(z * 0.053)) * 9
+  // The waterfall basins sit below two wooded ridgelines.
+  if (z < -230 || (x < -215 && z < -80)) {
+    const mistveil = 1 - hypot((x + 158) / 80, (z + 261) / 32)
+    const willow = 1 - hypot((x + 265) / 57, (z + 103) / 21)
+    h = max(
+      h,
+      (35 + noise * 5) * mistveil * smooth(-z, 243, 253),
+      (24 + noise * 4) * willow * smooth(-z, 92, 99),
+    )
+  }
+  // Gentle banks connect the old level quays to the new terrain.
+  for (const site of clearings) {
+    if (abs(x - site.x) > site.radius + 14 || abs(z - site.z) > site.radius + 14) continue
+    h = mix(site.level, h, smooth(hypot(x - site.x, z - site.z), site.radius, site.radius + 14))
+  }
+  const snowTown = max(abs(x - 232) - 31, abs(z + 110) - 36)
+  h = mix(2.64, h, smooth(snowTown, 0, 11))
+  const east = max(abs(z + 10) - 5, abs(x - 69) - 4)
+  h = mix(2.7, h, smooth(east, 0, 5))
+  h = mix(3.55, h, smooth(max(abs(z + 5) - 4, abs(x + 108) - 5), 0, 7))
+  h = mix(1.26, h, smooth(max(abs(x) - 7, abs(z - 88) - 5), 0, 17))
+  h = mix(2.56, h, smooth(hypot(x, z - 103), 3, 18))
+  h = mix(3.4, h, smooth(max(abs(x + 11) - 2, abs(z + 210) - 4), 0, 6))
+  // A broad southern ridge climbs to a level rim. The northern face drops
+  // steeply to open a view across the bay without blocking the foreground.
+  const u = x - summit.x,
+    v = z - summit.z
+  const r = hypot(u * (1 + 0.35 * smooth(u, 16, 69)), v * (v > 0 ? 0.88 : 1.54))
+  if (r < 106) {
+    const trail = smooth(abs(u), 3, 15)
+    const crags =
+      trail *
+      (sin(u * 0.21 + v * 0.12) * 3.6 + sin(v * 0.31) * 2.4 + noise * 2.2 + 9 * cos(7 * Math.atan2(v, u)))
+    const ridge = 96 - 1.24 * max(0, r - 10) + crags * smooth(r, 12, 29)
+    h = max(h, ridge)
+    if (abs(u) < 10 && v > 0) h = mix(h, max(h, 96 - max(0, v - 11) * 1.06), 1 - trail)
+    if (v < 0) h = mix(96, h, smooth(hypot(u, v), 10, 18))
+    h = mix(h, 3.3, smooth(v, 87, 101) * (1 - smooth(v, 101, 109)) * (1 - smooth(abs(u), 4, 38)))
+  }
+  return h
+}
+
+// Rendering and collision sample the same two triangles in every grid cell.
+const step = 1.5
+const cols = (bounds.east - bounds.west) / step
+const rows = (bounds.south - bounds.north) / step
+const stride = cols + 1
+const heights = new Float32Array(stride * (rows + 1))
+for (let j = 0; j <= rows; j++) {
+  for (let i = 0; i <= cols; i++) {
+    heights[j * stride + i] = elevation(bounds.west + i * step, bounds.north + j * step)
+  }
+}
+export function terrainHeight(x, z) {
+  const u = clamp((x - bounds.west) / step, 0, cols - 0.0001)
+  const v = clamp((z - bounds.north) / step, 0, rows - 0.0001)
+  const i = Math.floor(u),
+    j = Math.floor(v),
+    k = j * stride + i
+  const dx = u - i,
+    dz = v - j
+  const a = heights[k],
+    b = heights[k + 1],
+    c = heights[k + stride],
+    d = heights[k + stride + 1]
+  if (dx + dz <= 1) return a + (b - a) * dx + (c - a) * dz
+  return d + (b - d) * (1 - dz) + (c - d) * (1 - dx)
+}
+export function terrainMesh(scene) {
+  const grain = paint(256, 256, (c, w, h) => {
+    c.fillStyle = '#f1f1eb'
+    c.fillRect(0, 0, w, h)
+    for (let i = 0; i < 12500; i++) {
+      c.fillStyle = i % 2 ? '#413b541e' : '#ffffff80'
+      c.fillRect(rand(0, w), rand(0, h), rand(1, 4), rand(1, 2))
+    }
+  })
+  const material = new T.MeshLambertMaterial({ map: grain, vertexColors: true })
+  const color = new T.Color()
+  const meadow = new T.Color(0x8eae65),
+    grass = new T.Color(0x478465),
+    rock = new T.Color(0x736984)
+  const shore = new T.Color(0xe6bd81),
+    snow = new T.Color(0xe2edff),
+    path = new T.Color(0xd2a472)
+  const colors = new Float32Array(heights.length * 3)
+  for (let j = 0; j <= rows; j++)
+    for (let i = 0; i <= cols; i++) {
+      const x = bounds.west + i * step,
+        z = bounds.north + j * step,
+        k = j * stride + i,
+        h = heights[k]
+      const patch =
+        0.49 + 0.23 * sin(x * 0.05 + z * 0.023) + 0.18 * cos(z * 0.116) + 0.08 * sin(x * 0.31 + z * 0.17)
+      color.copy(grass).lerp(meadow, patch)
+      color.lerp(shore, 1 - smooth(h, 0, 1.65))
+      color.lerp(rock, smooth(h, 16, 40))
+      color.lerp(snow, max(winter(x, z), smooth(h + patch * 12, 68, 90)))
+      const road = roadDistance(x, z)
+      color.lerp(path, (1 - smooth(road, 1.4, 3.6)) * smooth(h, 0.35, 1.2) * 0.91)
+      color.multiplyScalar(0.92 + 0.06 * sin(k * 12.353) + 0.056 * sin(x * 0.64 + z * 0.12))
+      color.toArray(colors, k * 3)
+    }
+  const size = 48
+  const tiles = []
+  for (let j = 0; j < rows; j += size)
+    for (let i = 0; i < cols; i += size) {
+      const w = min(size, cols - i),
+        d = min(size, rows - j)
+      const geometry = new T.PlaneGeometry(w * step, d * step, w, d)
+      geometry.rotateX(-pi / 2)
+      const pos = geometry.attributes.position,
+        uv = geometry.attributes.uv
+      const tint = new Float32Array(pos.count * 3)
+      for (let n = 0; n < pos.count; n++) {
+        const ix = i + (n % (w + 1)),
+          iz = j + Math.floor(n / (w + 1)),
+          k = iz * stride + ix
+        pos.setY(n, heights[k])
+        uv.setXY(n, ix * 0.17, iz * 0.17)
+        tint.set(colors.subarray(k * 3, k * 3 + 3), n * 3)
+      }
+      geometry.setAttribute('color', new T.BufferAttribute(tint, 3))
+      geometry.computeVertexNormals()
+      // Collapse interior vertices for distant tiles. Retain every edge vertex
+      // so neighboring tiles can change detail independently without cracks.
+      const coarse = []
+      const rowWidth = w + 1
+      for (let v = 0; v < d; v += 2)
+        for (let u = 0; u < w; u += 2) {
+          const a = v * rowWidth + u,
+            b = a + 2,
+            c = a + 2 * rowWidth,
+            e = c + 2
+          if (u > 0 && u < w - 2 && v > 0 && v < d - 2) {
+            coarse.push(a, c, b, c, e, b)
+            continue
+          }
+          const ring = [a]
+          if (u === 0) ring.push(a + rowWidth)
+          ring.push(c)
+          if (v === d - 2) ring.push(c + 1)
+          ring.push(e)
+          if (u === w - 2) ring.push(b + rowWidth)
+          ring.push(b)
+          if (v === 0) ring.push(a + 1)
+          ring.push(a)
+          for (let p = 1; p < ring.length; p++) coarse.push(a + rowWidth + 1, ring[p - 1], ring[p])
+        }
+      const mesh = new T.Mesh(geometry, material)
+      mesh.position.set(bounds.west + (i + w / 2) * step, 0, bounds.north + (j + d / 2) * step)
+      scene.add(mesh)
+      tiles.push({ mesh, full: geometry.index, reduced: new T.Uint16BufferAttribute(coarse, 1) })
+    }
+  return (time, player) => {
+    for (const { mesh, full, reduced } of tiles) {
+      const dx = mesh.position.x - player.x,
+        dz = mesh.position.z - player.z
+      mesh.geometry.index = dx * dx + dz * dz < 145 * 145 ? full : reduced
+    }
+  }
+}

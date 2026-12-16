@@ -1,0 +1,15 @@
+services:
+  - type: web
+    name: veil-of-lanterns
+    runtime: node
+    plan: free
+    buildCommand: npm install && npm run build
+    startCommand: npm start
+    healthCheckPath: /health
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: DATA_DIR
+        value: ./data
+      - key: ADMIN_TOKEN
+        generateValue: true

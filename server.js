@@ -1,0 +1,1132 @@
+import { timingSafeEqual } from 'node:crypto'
+import { readFile } from 'node:fs/promises'
+import { createServer } from 'node:http'
+import path from 'node:path'
+import { fileURLToPath } from 'node:url'
+import { Server } from 'socket.io'
+import { buildDist } from './build.mjs'
+import { createStorage } from './src/storage.js'
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url))
+const DIST_HTML = path.join(__dirname, 'dist', 'index.html')
+const PORT = Number(process.env.PORT || 3000)
+const ADMIN_TOKEN = process.env.ADMIN_TOKEN || ''
+
+const DEFAULT_STATE = Object.freeze({
+  x: 0,
+  y: 0,
+  z: 0,
+  rotY: 0,
+  speed: 0,
+  air: false,
+  swimming: false,
+  room: -1,
+  boatId: null,
+  seat: -1,
+})
+
+const DEFAULT_AVATAR = Object.freeze({
+  coat: 'indigo',
+  scarf: 'crimson',
+  hat: 'straw',
+})
+
+const DEFAULT_VOICE = Object.freeze({
+  muted: true,
+  speaking: false,
+  voiceReady: false,
+})
+
+const EVENT_SPOTS = [
+  { id: 'sakura', name: 'Sakura Bay Lantern Gathering', x: 0, z: 20 },
+  { id: 'shrine', name: 'Hoshino Shrine Blessing', x: 0, z: 58 },
+  { id: 'falls', name: 'Jade Falls Chorus', x: -85, z: -2 },
+  { id: 'summit', name: 'Arashi Summit Beacon', x: -5, z: -286 },
+]
+
+const ALLOWED_COATS = new Set(['indigo', 'crimson', 'jade', 'violet', 'slate', 'amber'])
+const ALLOWED_SCARVES = new Set(['crimson', 'gold', 'sakura', 'teal', 'ivory'])
+const ALLOWED_HATS = new Set(['straw', 'midnight', 'crimson'])
+const ALLOWED_EMOTES = new Set(['wave', 'dance', 'bow', 'cheer', 'sit', 'lantern'])
+const ALLOWED_REACTIONS = new Set(['❤️', '❤', '🌸', '👏', '✨', '🏮', '👋', '😊', '🎉', '💫'])
+const ALLOWED_REPORT_REASONS = new Set(['spam', 'harassment', 'inappropriate_name', 'other'])
+
+const MOVE_WINDOW_MS = 1000
+const MOVE_MAX_MESSAGES = 40
+const CHAT_WINDOW_MS = 4000
+const CHAT_MAX_MESSAGES = 6
+const EMOTE_WINDOW_MS = 4000
+const EMOTE_MAX_MESSAGES = 10
+const REPORT_WINDOW_MS = 60000
+const REPORT_MAX_COUNT = 3
+const EVENT_WINDOW_MS = 15000
+const EVENT_MAX_STARTS = 2
+const BOAT_BOARD_WINDOW_MS = 4000
+const BOAT_BOARD_MAX = 5
+const NEARBY_RADIUS_M = 35
+const MAX_BOAT_ID = 15
+const MAX_BOAT_PASSENGERS = 3
+const EVENT_RADIUS_M = 12
+const EVENT_REQUIRED_PLAYERS = 2
+const EVENT_CLEAR_DELAY_MS = 12000
+
+const storage = createStorage()
+await storage.init()
+
+const players = new Map()
+const socketsByPlayerId = new Map()
+const boats = new Map()
+const sharedLanterns = new Set(storage.getSharedLanterns())
+const moveRateLimits = new Map()
+const chatRateLimits = new Map()
+const emoteRateLimits = new Map()
+const reportRateLimits = new Map()
+const eventRateLimits = new Map()
+const boatRateLimits = new Map()
+let worldEvent = null
+let worldEventClearTimer = null
+let nextSpotIndex = 0
+let pendingBuild = null
+
+function clamp(v, lo, hi) {
+  return v < lo ? lo : v > hi ? hi : v
+}
+
+async function getIndexHtml() {
+  try {
+    return await readFile(DIST_HTML, 'utf8')
+  } catch (err) {
+    if (err?.code !== 'ENOENT') throw err
+    pendingBuild ??= buildDist().finally(() => {
+      pendingBuild = null
+    })
+    return await pendingBuild
+  }
+}
+
+function sanitizeSessionId(raw) {
+  if (typeof raw !== 'string') return null
+  const trimmed = raw.trim()
+  if (!/^[a-zA-Z0-9_-]{4,64}$/.test(trimmed)) return null
+  return trimmed
+}
+
+function sanitizeName(raw) {
+  if (typeof raw !== 'string') return null
+  const clean = raw
+    .replace(/[\u0000-\u001F\u007F]/g, '')
+    .replace(/\s+/g, ' ')
+    .trim()
+  if (clean.length < 2 || clean.length > 20) return null
+  return clean
+}
+
+function isValidBoatId(id) {
+  return Number.isInteger(id) && id >= 0 && id <= MAX_BOAT_ID
+}
+
+function isValidSeat(seat) {
+  return Number.isInteger(seat) && seat >= -1 && seat < MAX_BOAT_PASSENGERS
+}
+
+function sanitizeFoundList(raw) {
+  if (!Array.isArray(raw)) return []
+  const out = new Set()
+  for (const item of raw) {
+    if (Number.isInteger(item) && item >= 0 && item <= 6) out.add(item)
+  }
+  return Array.from(out).sort((a, b) => a - b)
+}
+
+function sanitizeVisitedList(raw) {
+  const out = new Set(['Sakura Bay'])
+  if (Array.isArray(raw)) {
+    for (const item of raw) {
+      if (typeof item === 'string') {
+        const clean = item.replace(/[\u0000-\u001F\u007F]/g, '').trim().slice(0, 48)
+        if (clean) out.add(clean)
+      }
+      if (out.size >= 50) break
+    }
+  }
+  return Array.from(out)
+}
+
+function sanitizeInitialState(raw) {
+  const s = raw && typeof raw === 'object' ? raw : {}
+  return {
+    x: typeof s.x === 'number' && Number.isFinite(s.x) ? clamp(s.x, -450, 450) : DEFAULT_STATE.x,
+    y: typeof s.y === 'number' && Number.isFinite(s.y) ? clamp(s.y, -10, 180) : DEFAULT_STATE.y,
+    z: typeof s.z === 'number' && Number.isFinite(s.z) ? clamp(s.z, -450, 450) : DEFAULT_STATE.z,
+    rotY: typeof s.rotY === 'number' && Number.isFinite(s.rotY) ? s.rotY : DEFAULT_STATE.rotY,
+    speed:
+      typeof s.speed === 'number' && Number.isFinite(s.speed)
+        ? clamp(s.speed, 0, 16)
+        : DEFAULT_STATE.speed,
+    air: typeof s.air === 'boolean' ? s.air : DEFAULT_STATE.air,
+    swimming: typeof s.swimming === 'boolean' ? s.swimming : DEFAULT_STATE.swimming,
+    room: Number.isInteger(s.room) && s.room >= -1 && s.room <= 30 ? s.room : DEFAULT_STATE.room,
+    boatId: isValidBoatId(s.boatId) ? s.boatId : DEFAULT_STATE.boatId,
+    seat: isValidSeat(s.seat) ? s.seat : DEFAULT_STATE.seat,
+  }
+}
+
+function sanitizeAvatarPart(raw, allowedSet, fallback) {
+  if (typeof raw !== 'string') return fallback
+  const clean = raw.trim().toLowerCase()
+  if (allowedSet.has(clean)) return clean
+  if (/^#[0-9a-f]{6}$/.test(clean)) return clean
+  return fallback
+}
+
+function sanitizeAvatar(raw) {
+  const a = raw && typeof raw === 'object' ? raw : {}
+  return {
+    coat: sanitizeAvatarPart(a.coat, ALLOWED_COATS, DEFAULT_AVATAR.coat),
+    scarf: sanitizeAvatarPart(a.scarf, ALLOWED_SCARVES, DEFAULT_AVATAR.scarf),
+    hat: sanitizeAvatarPart(a.hat, ALLOWED_HATS, DEFAULT_AVATAR.hat),
+  }
+}
+
+function isValidMoveState(s) {
+  if (
+    s === null ||
+    typeof s !== 'object' ||
+    typeof s.x !== 'number' ||
+    !Number.isFinite(s.x) ||
+    typeof s.y !== 'number' ||
+    !Number.isFinite(s.y) ||
+    typeof s.z !== 'number' ||
+    !Number.isFinite(s.z) ||
+    typeof s.rotY !== 'number' ||
+    !Number.isFinite(s.rotY) ||
+    typeof s.speed !== 'number' ||
+    !Number.isFinite(s.speed) ||
+    typeof s.air !== 'boolean' ||
+    typeof s.swimming !== 'boolean' ||
+    !Number.isInteger(s.room) ||
+    s.room < -1 ||
+    s.room > 30
+  ) {
+    return false
+  }
+  if (s.boatId !== undefined && s.boatId !== null && !isValidBoatId(s.boatId)) return false
+  if (s.seat !== undefined && !isValidSeat(s.seat)) return false
+  return true
+}
+
+function allowAction(store, key, windowMs, maxCount) {
+  const now = Date.now()
+  const recent = (store.get(key) || []).filter((ts) => now - ts < windowMs)
+  if (recent.length >= maxCount) {
+    store.set(key, recent)
+    return false
+  }
+  recent.push(now)
+  store.set(key, recent)
+  return true
+}
+
+function getFestivalPayload(lastLitBy = null, lastIndex = null) {
+  const payload = {
+    sharedLanterns: Array.from(sharedLanterns).sort((a, b) => a - b),
+    total: 7,
+  }
+  if (lastLitBy !== null) {
+    payload.lastLitBy = lastLitBy
+    payload.lastIndex = lastIndex
+  }
+  return payload
+}
+
+function getWorldEventPayload() {
+  return worldEvent ? { ...worldEvent, participants: [...worldEvent.participants] } : null
+}
+
+function cloneBoat(boat) {
+  return {
+    id: boat.id,
+    x: boat.x,
+    z: boat.z,
+    rotY: boat.rotY,
+    driverId: boat.driverId,
+    passengers: [...boat.passengers],
+  }
+}
+
+function securityHeaders(extra = {}) {
+  return {
+    'X-Content-Type-Options': 'nosniff',
+    'Referrer-Policy': 'same-origin',
+    ...extra,
+  }
+}
+
+function isAdminAuthorized(req) {
+  if (!ADMIN_TOKEN) return false
+  const auth = req.headers.authorization || ''
+  if (!auth.startsWith('Bearer ')) return false
+  const candidate = Buffer.from(auth.slice(7))
+  const expected = Buffer.from(ADMIN_TOKEN)
+  if (candidate.length !== expected.length) return false
+  return timingSafeEqual(candidate, expected)
+}
+
+async function readJsonBody(req, maxBytes = 4096) {
+  const chunks = []
+  let total = 0
+  for await (const chunk of req) {
+    total += chunk.length
+    if (total > maxBytes) throw new Error('Request body too large')
+    chunks.push(chunk)
+  }
+  const text = Buffer.concat(chunks).toString('utf8')
+  return text ? JSON.parse(text) : {}
+}
+
+const httpServer = createServer(async (req, res) => {
+  const pathname = (req.url || '/').split('?')[0]
+
+  if (pathname.startsWith('/favicon')) {
+    res.writeHead(204, securityHeaders()).end()
+    return
+  }
+
+  if (req.method === 'GET' && pathname === '/health') {
+    res.writeHead(
+      200,
+      securityHeaders({
+        'Content-Type': 'application/json; charset=utf-8',
+        'Cache-Control': 'no-store',
+      }),
+    )
+    res.end(
+      JSON.stringify({
+        ok: true,
+        uptimeSec: Math.floor(process.uptime()),
+        storageMode: storage.getMode(),
+        players: players.size,
+        boats: boats.size,
+        sharedLanterns: sharedLanterns.size,
+        savedProfiles: storage.getSavedProfileCount(),
+        reportCount: storage.getReports().length,
+      }),
+    )
+    return
+  }
+
+  if (ADMIN_TOKEN && pathname.startsWith('/api/moderation/')) {
+    if (!isAdminAuthorized(req)) {
+      res.writeHead(
+        401,
+        securityHeaders({
+          'Content-Type': 'application/json; charset=utf-8',
+          'Cache-Control': 'no-store',
+        }),
+      )
+      res.end(JSON.stringify({ ok: false, error: 'Unauthorized' }))
+      return
+    }
+
+    if (req.method === 'GET' && pathname === '/api/moderation/reports') {
+      res.writeHead(
+        200,
+        securityHeaders({
+          'Content-Type': 'application/json; charset=utf-8',
+          'Cache-Control': 'no-store',
+        }),
+      )
+      res.end(
+        JSON.stringify({
+          ok: true,
+          reports: storage.getReports(),
+          bannedNames: storage.getBannedNames(),
+        }),
+      )
+      return
+    }
+
+    if (req.method === 'POST' && pathname === '/api/moderation/ban') {
+      try {
+        const body = await readJsonBody(req)
+        const name = sanitizeName(body?.name)
+        const banned = Boolean(body?.banned)
+        if (!name) {
+          res.writeHead(400, securityHeaders({ 'Content-Type': 'application/json; charset=utf-8' }))
+          res.end(JSON.stringify({ ok: false, error: 'Invalid traveler name.' }))
+          return
+        }
+        storage.setBanned(name, banned)
+        await storage.flush()
+        const key = name.toLowerCase()
+        if (banned) {
+          for (const p of players.values()) {
+            if (p.name.toLowerCase() === key) {
+              socketsByPlayerId.get(p.id)?.disconnect(true)
+            }
+          }
+        }
+        res.writeHead(200, securityHeaders({ 'Content-Type': 'application/json; charset=utf-8' }))
+        res.end(JSON.stringify({ ok: true, name: key, banned }))
+      } catch (err) {
+        res.writeHead(400, securityHeaders({ 'Content-Type': 'application/json; charset=utf-8' }))
+        res.end(JSON.stringify({ ok: false, error: err?.message || 'Bad request' }))
+      }
+      return
+    }
+  }
+
+  if ((req.method === 'GET' || req.method === 'HEAD') && pathname === '/') {
+    try {
+      const html = await getIndexHtml()
+      res.writeHead(
+        200,
+        securityHeaders({
+          'Content-Type': 'text/html; charset=utf-8',
+          'Cache-Control': 'no-store',
+        }),
+      )
+      res.end(req.method === 'HEAD' ? undefined : html)
+    } catch (err) {
+      res.writeHead(500, securityHeaders({ 'Content-Type': 'text/plain; charset=utf-8' }))
+      res.end(err?.message || 'Failed to serve game')
+    }
+    return
+  }
+
+  res.writeHead(404, securityHeaders({ 'Content-Type': 'text/plain; charset=utf-8' }))
+  res.end('Not found')
+})
+
+const io = new Server(httpServer, {
+  cors: { origin: false },
+})
+
+function syncPlayerSeats(boat) {
+  if (boat.driverId && players.has(boat.driverId)) {
+    const driver = players.get(boat.driverId)
+    driver.boatId = boat.id
+    driver.seat = -1
+  }
+  boat.passengers.forEach((pid, idx) => {
+    const p = players.get(pid)
+    if (p) {
+      p.boatId = boat.id
+      p.seat = idx
+    }
+  })
+}
+
+function removePlayerFromBoat(playerId, boat) {
+  let changed = false
+  if (boat.driverId === playerId) {
+    boat.driverId = boat.passengers.length > 0 ? boat.passengers.shift() : null
+    changed = true
+  } else if (boat.passengers.includes(playerId)) {
+    boat.passengers = boat.passengers.filter((id) => id !== playerId)
+    changed = true
+  }
+  if (changed) {
+    syncPlayerSeats(boat)
+    const p = players.get(playerId)
+    if (p && p.boatId === boat.id) {
+      p.boatId = null
+      p.seat = -1
+    }
+  }
+  return changed
+}
+
+function removePlayerFromAllBoats(playerId, exceptBoatId = null) {
+  const changedBoats = []
+  for (const boat of boats.values()) {
+    if (exceptBoatId !== null && boat.id === exceptBoatId) continue
+    if (removePlayerFromBoat(playerId, boat)) {
+      changedBoats.push(cloneBoat(boat))
+    }
+  }
+  return changedBoats
+}
+
+function updateWorldEventParticipants(forceBroadcast = false) {
+  if (!worldEvent || !worldEvent.active || worldEvent.completed) return
+  const next = []
+  for (const p of players.values()) {
+    if (p.room < 0 && Math.hypot(p.x - worldEvent.x, p.z - worldEvent.z) <= worldEvent.radius) {
+      next.push(p.id)
+    }
+  }
+  next.sort()
+
+  const prev = worldEvent.participants
+  const changed = next.length !== prev.length || next.some((id, idx) => id !== prev[idx])
+
+  if (!changed && !forceBroadcast) return
+
+  worldEvent.participants = next
+  if (worldEvent.participants.length >= worldEvent.required) {
+    worldEvent.completed = true
+    worldEvent.completedAt = Date.now()
+    storage.incrementStat('eventsCompleted')
+    if (worldEventClearTimer) clearTimeout(worldEventClearTimer)
+    worldEventClearTimer = setTimeout(() => {
+      worldEventClearTimer = null
+      if (worldEvent && worldEvent.active) {
+        worldEvent.active = false
+        io.to('joined').emit('world:event', getWorldEventPayload())
+      }
+    }, EVENT_CLEAR_DELAY_MS)
+  }
+
+  io.to('joined').emit('world:event', getWorldEventPayload())
+}
+
+io.on('connection', (socket) => {
+  let activePlayerId = null
+
+  function getActivePlayer() {
+    if (!activePlayerId || socketsByPlayerId.get(activePlayerId) !== socket) return null
+    return players.get(activePlayerId) || null
+  }
+
+  socket.on('player:join', (payload, ack) => {
+    const reply = typeof ack === 'function' ? ack : () => {}
+    const name = sanitizeName(payload?.name)
+    if (!name) {
+      reply({ ok: false, error: 'Name must be 2 to 20 characters.' })
+      return
+    }
+
+    if (storage.isBanned(name)) {
+      reply({ ok: false, error: 'That traveler name is not permitted in the valley.' })
+      return
+    }
+
+    const sessionId = sanitizeSessionId(payload?.sessionId)
+    const id = sessionId || socket.id
+    const normalizedName = name.toLowerCase()
+
+    for (const existing of players.values()) {
+      if (existing.id !== id && existing.name.toLowerCase() === normalizedName) {
+        reply({ ok: false, error: 'That traveler name is already online. Choose another name.' })
+        return
+      }
+    }
+
+    const prevSocket = socketsByPlayerId.get(id)
+    const prevPlayer = players.get(id)
+
+    activePlayerId = id
+    socketsByPlayerId.set(id, socket)
+
+    if (prevSocket && prevSocket.id !== socket.id) {
+      prevSocket.disconnect(true)
+    }
+
+    const saved = storage.getProfile(name)
+    const returning = Boolean(saved)
+    const mergedFound = sanitizeFoundList([
+      ...(saved?.found || []),
+      ...(Array.isArray(payload?.found) ? payload.found : []),
+    ])
+    const mergedVisited = sanitizeVisitedList([
+      ...(saved?.visited || ['Sakura Bay']),
+      ...(Array.isArray(payload?.visited) ? payload.visited : []),
+    ])
+
+    const state = sanitizeInitialState(payload?.state)
+    const avatar = sanitizeAvatar(payload?.avatar ?? saved?.avatar ?? prevPlayer?.avatar)
+    const visits = (saved?.stats?.visits || 0) + (prevPlayer ? 0 : 1)
+    const savedProfile = storage.saveProfile({
+      key: normalizedName,
+      name,
+      avatar,
+      found: mergedFound,
+      visited: mergedVisited,
+      stats: { visits, lastSeen: Date.now() },
+    })
+
+    if (!prevPlayer) {
+      storage.incrementStat('totalJoins')
+    }
+
+    const playerObj = {
+      id,
+      name,
+      ...state,
+      avatar,
+      emote: null,
+      voice: { ...DEFAULT_VOICE },
+    }
+    players.set(id, playerObj)
+    socket.join('joined')
+
+    reply({
+      ok: true,
+      id,
+      players: Array.from(players.values()),
+      boats: Array.from(boats.values(), cloneBoat),
+      festival: getFestivalPayload(),
+      worldEvent: getWorldEventPayload(),
+      profile: {
+        name: savedProfile.name,
+        avatar: savedProfile.avatar,
+        found: savedProfile.found,
+        visited: savedProfile.visited,
+        returning,
+        visits: savedProfile.stats.visits,
+      },
+    })
+    socket.broadcast.emit('player:joined', playerObj)
+  })
+
+  socket.on('player:progress', (payload, ack) => {
+    const reply = typeof ack === 'function' ? ack : () => {}
+    const player = getActivePlayer()
+    if (!player) {
+      reply({ ok: false, error: 'Join the valley first.' })
+      return
+    }
+    const saved = storage.getProfile(player.name)
+    const mergedFound = sanitizeFoundList([
+      ...(saved?.found || []),
+      ...(Array.isArray(payload?.found) ? payload.found : []),
+    ])
+    const mergedVisited = sanitizeVisitedList([
+      ...(saved?.visited || ['Sakura Bay']),
+      ...(Array.isArray(payload?.visited) ? payload.visited : []),
+    ])
+    const updated = storage.saveProfile({
+      key: player.name.toLowerCase(),
+      name: player.name,
+      avatar: player.avatar,
+      found: mergedFound,
+      visited: mergedVisited,
+      stats: {
+        visits: saved?.stats?.visits || 1,
+        lastSeen: Date.now(),
+      },
+    })
+    reply({
+      ok: true,
+      profile: {
+        name: updated.name,
+        avatar: updated.avatar,
+        found: updated.found,
+        visited: updated.visited,
+        returning: true,
+        visits: updated.stats.visits,
+      },
+    })
+  })
+
+  socket.on('player:avatar', (payload, ack) => {
+    const reply = typeof ack === 'function' ? ack : () => {}
+    const player = getActivePlayer()
+    if (!player) {
+      reply({ ok: false, error: 'Join the valley first.' })
+      return
+    }
+    player.avatar = sanitizeAvatar(payload)
+    const saved = storage.getProfile(player.name)
+    storage.saveProfile({
+      key: player.name.toLowerCase(),
+      name: player.name,
+      avatar: player.avatar,
+      found: saved?.found || [],
+      visited: saved?.visited || ['Sakura Bay'],
+      stats: {
+        visits: saved?.stats?.visits || 1,
+        lastSeen: Date.now(),
+      },
+    })
+    reply({ ok: true, avatar: player.avatar })
+    socket.broadcast.emit('player:avatar', { id: player.id, avatar: player.avatar })
+  })
+
+  socket.on('player:move', (state) => {
+    const player = getActivePlayer()
+    if (!player || !isValidMoveState(state)) return
+    if (!allowAction(moveRateLimits, player.id, MOVE_WINDOW_MS, MOVE_MAX_MESSAGES)) return
+
+    player.x = clamp(state.x, -450, 450)
+    player.y = clamp(state.y, -10, 180)
+    player.z = clamp(state.z, -450, 450)
+    player.rotY = state.rotY
+    player.speed = clamp(state.speed, 0, 16)
+    player.air = state.air
+    player.swimming = state.swimming
+    player.room = state.room
+    if (state.boatId !== undefined) player.boatId = state.boatId
+    if (state.seat !== undefined) player.seat = state.seat
+
+    socket.broadcast.emit('player:moved', {
+      id: player.id,
+      x: player.x,
+      y: player.y,
+      z: player.z,
+      rotY: player.rotY,
+      speed: player.speed,
+      air: player.air,
+      swimming: player.swimming,
+      room: player.room,
+      boatId: player.boatId,
+      seat: player.seat,
+    })
+
+    updateWorldEventParticipants()
+  })
+
+  socket.on('boat:board', (payload, ack) => {
+    const reply = typeof ack === 'function' ? ack : () => {}
+    const player = getActivePlayer()
+    if (!player) {
+      reply({ ok: false, error: 'Join the valley first.' })
+      return
+    }
+
+    if (!allowAction(boatRateLimits, player.id, BOAT_BOARD_WINDOW_MS, BOAT_BOARD_MAX)) {
+      reply({ ok: false, error: 'Please wait before boarding again.' })
+      return
+    }
+
+    const boatId = payload?.boatId
+    const x = payload?.x
+    const z = payload?.z
+    const rotY = payload?.rotY
+    if (
+      !isValidBoatId(boatId) ||
+      typeof x !== 'number' ||
+      !Number.isFinite(x) ||
+      typeof z !== 'number' ||
+      !Number.isFinite(z) ||
+      typeof rotY !== 'number' ||
+      !Number.isFinite(rotY)
+    ) {
+      reply({ ok: false, error: 'Invalid boat state.' })
+      return
+    }
+
+    const changedOtherBoats = removePlayerFromAllBoats(player.id, boatId)
+    for (const changed of changedOtherBoats) {
+      io.to('joined').emit('boat:state', changed)
+    }
+
+    let boat = boats.get(boatId)
+    if (!boat) {
+      boat = {
+        id: boatId,
+        x: clamp(x, -450, 450),
+        z: clamp(z, -450, 450),
+        rotY,
+        driverId: null,
+        passengers: [],
+      }
+      boats.set(boatId, boat)
+    }
+
+    let role
+    let seat
+    if (!boat.driverId || boat.driverId === player.id) {
+      boat.driverId = player.id
+      role = 'driver'
+      seat = -1
+    } else if (boat.passengers.includes(player.id)) {
+      role = 'passenger'
+      seat = boat.passengers.indexOf(player.id)
+    } else if (boat.passengers.length < MAX_BOAT_PASSENGERS) {
+      boat.passengers.push(player.id)
+      role = 'passenger'
+      seat = boat.passengers.length - 1
+    } else {
+      reply({ ok: false, error: 'Boat is full.' })
+      return
+    }
+
+    player.boatId = boatId
+    player.seat = seat
+    const snapshot = cloneBoat(boat)
+
+    io.to('joined').emit('boat:state', snapshot)
+    reply({ ok: true, role, seat, boat: snapshot })
+  })
+
+  socket.on('boat:move', (payload) => {
+    const player = getActivePlayer()
+    if (!player || !payload || typeof payload !== 'object') return
+
+    const { boatId, x, z, rotY } = payload
+    if (
+      !isValidBoatId(boatId) ||
+      typeof x !== 'number' ||
+      !Number.isFinite(x) ||
+      typeof z !== 'number' ||
+      !Number.isFinite(z) ||
+      typeof rotY !== 'number' ||
+      !Number.isFinite(rotY)
+    ) {
+      return
+    }
+
+    const boat = boats.get(boatId)
+    if (!boat || boat.driverId !== player.id) return
+
+    boat.x = clamp(x, -450, 450)
+    boat.z = clamp(z, -450, 450)
+    boat.rotY = rotY
+
+    socket.broadcast.to('joined').emit('boat:moved', {
+      boatId,
+      x: boat.x,
+      z: boat.z,
+      rotY: boat.rotY,
+    })
+  })
+
+  socket.on('boat:disembark', (payload, ack) => {
+    const reply = typeof ack === 'function' ? ack : () => {}
+    const player = getActivePlayer()
+    if (!player) {
+      reply({ ok: false, error: 'Join the valley first.' })
+      return
+    }
+
+    const boatId = isValidBoatId(payload?.boatId) ? payload.boatId : player.boatId
+    if (!isValidBoatId(boatId)) {
+      player.boatId = null
+      player.seat = -1
+      reply({ ok: true, boat: null })
+      return
+    }
+
+    const boat = boats.get(boatId)
+    if (!boat) {
+      player.boatId = null
+      player.seat = -1
+      reply({ ok: true, boat: null })
+      return
+    }
+
+    removePlayerFromBoat(player.id, boat)
+    player.boatId = null
+    player.seat = -1
+
+    const snapshot = cloneBoat(boat)
+    io.to('joined').emit('boat:state', snapshot)
+    reply({ ok: true, boat: snapshot })
+  })
+
+  socket.on('lantern:lit', (payload, ack) => {
+    const reply = typeof ack === 'function' ? ack : () => {}
+    const player = getActivePlayer()
+    if (!player) {
+      reply({ ok: false, error: 'Join the valley first.' })
+      return
+    }
+
+    const index = payload?.index
+    if (!Number.isInteger(index) || index < 0 || index > 6) {
+      reply({ ok: false, error: 'Invalid lantern index.' })
+      return
+    }
+
+    sharedLanterns.add(index)
+    storage.addSharedLantern(index)
+
+    const saved = storage.getProfile(player.name)
+    storage.saveProfile({
+      key: player.name.toLowerCase(),
+      name: player.name,
+      avatar: player.avatar,
+      found: sanitizeFoundList([...(saved?.found || []), index]),
+      visited: saved?.visited || ['Sakura Bay'],
+      stats: {
+        visits: saved?.stats?.visits || 1,
+        lastSeen: Date.now(),
+      },
+    })
+
+    const festival = getFestivalPayload(player.name, index)
+    io.to('joined').emit('world:festival', festival)
+    reply({ ok: true, festival })
+  })
+
+  socket.on('event:start', (payload, ack) => {
+    const reply = typeof ack === 'function' ? ack : () => {}
+    const player = getActivePlayer()
+    if (!player) {
+      reply({ ok: false, error: 'Join the valley first.' })
+      return
+    }
+
+    if (worldEvent && worldEvent.active && !worldEvent.completed) {
+      reply({ ok: true, event: getWorldEventPayload() })
+      return
+    }
+
+    if (!allowAction(eventRateLimits, player.id, EVENT_WINDOW_MS, EVENT_MAX_STARTS)) {
+      reply({ ok: false, error: 'Please wait before starting another gathering.' })
+      return
+    }
+
+    if (worldEventClearTimer) {
+      clearTimeout(worldEventClearTimer)
+      worldEventClearTimer = null
+    }
+
+    let spot = null
+    if (typeof payload?.spotId === 'string') {
+      spot = EVENT_SPOTS.find((s) => s.id === payload.spotId) || null
+    }
+    if (!spot) {
+      spot = EVENT_SPOTS[nextSpotIndex % EVENT_SPOTS.length]
+      nextSpotIndex++
+    }
+
+    worldEvent = {
+      active: true,
+      id: spot.id,
+      name: spot.name,
+      x: spot.x,
+      z: spot.z,
+      radius: EVENT_RADIUS_M,
+      participants: [],
+      required: EVENT_REQUIRED_PLAYERS,
+      completed: false,
+      startedBy: player.name,
+      startedAt: Date.now(),
+    }
+
+    updateWorldEventParticipants(true)
+    reply({ ok: true, event: getWorldEventPayload() })
+  })
+
+  socket.on('event:clear', (ack) => {
+    const reply = typeof ack === 'function' ? ack : () => {}
+    const player = getActivePlayer()
+    if (!player) {
+      reply({ ok: false, error: 'Join the valley first.' })
+      return
+    }
+    if (worldEventClearTimer) {
+      clearTimeout(worldEventClearTimer)
+      worldEventClearTimer = null
+    }
+    if (worldEvent && worldEvent.active) {
+      worldEvent.active = false
+      io.to('joined').emit('world:event', getWorldEventPayload())
+    }
+    reply({ ok: true, event: getWorldEventPayload() })
+  })
+
+  socket.on('player:emote', (payload) => {
+    const player = getActivePlayer()
+    if (!player || !payload || typeof payload !== 'object') return
+
+    const rawEmote = payload.emote
+    const rawReaction = payload.reaction
+
+    let emote = null
+    if (rawEmote !== null && rawEmote !== undefined) {
+      if (typeof rawEmote !== 'string' || !ALLOWED_EMOTES.has(rawEmote)) return
+      emote = rawEmote
+    }
+
+    let reaction = null
+    if (rawReaction !== null && rawReaction !== undefined) {
+      if (typeof rawReaction !== 'string' || !ALLOWED_REACTIONS.has(rawReaction)) return
+      reaction = rawReaction
+    }
+
+    if (!allowAction(emoteRateLimits, player.id, EMOTE_WINDOW_MS, EMOTE_MAX_MESSAGES)) return
+
+    if (emote !== null || reaction === null) {
+      player.emote = emote
+    }
+
+    io.to('joined').emit('player:emote', {
+      id: player.id,
+      emote,
+      reaction,
+      ts: Date.now(),
+    })
+  })
+
+  socket.on('voice:state', (payload) => {
+    const player = getActivePlayer()
+    if (!player || !payload || typeof payload !== 'object') return
+
+    const nextVoice = {
+      muted: typeof payload.muted === 'boolean' ? payload.muted : player.voice.muted,
+      speaking: typeof payload.speaking === 'boolean' ? payload.speaking : player.voice.speaking,
+      voiceReady:
+        typeof payload.voiceReady === 'boolean' ? payload.voiceReady : player.voice.voiceReady,
+    }
+    player.voice = nextVoice
+
+    socket.broadcast.emit('voice:state', {
+      id: player.id,
+      ...nextVoice,
+    })
+  })
+
+  socket.on('voice:signal', (payload) => {
+    const player = getActivePlayer()
+    if (!player || !payload || typeof payload !== 'object') return
+
+    const to = typeof payload.to === 'string' ? payload.to : ''
+    if (!to || to === player.id || !players.has(to)) return
+
+    const signal = payload.signal
+    if (signal === null || typeof signal !== 'object' || Array.isArray(signal)) return
+
+    const targetSocket = socketsByPlayerId.get(to)
+    if (!targetSocket) return
+
+    io.to(targetSocket.id).emit('voice:signal', {
+      from: player.id,
+      signal,
+    })
+  })
+
+  socket.on('player:report', (payload, ack) => {
+    const reply = typeof ack === 'function' ? ack : () => {}
+    const player = getActivePlayer()
+    if (!player) {
+      reply({ ok: false, error: 'Join the valley before reporting.' })
+      return
+    }
+
+    const targetId = typeof payload?.targetId === 'string' ? payload.targetId.trim() : ''
+    if (!targetId || targetId === player.id) {
+      reply({ ok: false, error: 'Invalid target player.' })
+      return
+    }
+
+    const reason = typeof payload?.reason === 'string' ? payload.reason : ''
+    if (!ALLOWED_REPORT_REASONS.has(reason)) {
+      reply({ ok: false, error: 'Invalid report reason.' })
+      return
+    }
+
+    const details =
+      typeof payload?.details === 'string'
+        ? payload.details.replace(/[\u0000-\u001F\u007F]/g, '').trim().slice(0, 200)
+        : ''
+
+    if (!allowAction(reportRateLimits, player.id, REPORT_WINDOW_MS, REPORT_MAX_COUNT)) {
+      reply({ ok: false, error: 'Too many reports. Please wait a minute.' })
+      return
+    }
+
+    const targetPlayer = players.get(targetId)
+    const entry = {
+      id: storage.getReports().length + 1,
+      reporterId: player.id,
+      reporterName: player.name,
+      targetId,
+      targetName: targetPlayer?.name || null,
+      reason,
+      details,
+      ts: Date.now(),
+    }
+    storage.addReport(entry)
+
+    console.warn(
+      `[report] ${player.name} (${player.id}) reported ${entry.targetName || targetId}: ${reason}${details ? ' — ' + details : ''}`,
+    )
+    reply({ ok: true })
+  })
+
+  socket.on('chat:send', (payload, ack) => {
+    const reply = typeof ack === 'function' ? ack : () => {}
+    const player = getActivePlayer()
+    if (!player) {
+      reply({ ok: false, error: 'Join the valley before chatting.' })
+      return
+    }
+
+    const channel = payload?.channel
+    if (channel !== 'global' && channel !== 'nearby') {
+      reply({ ok: false, error: 'Invalid chat channel.' })
+      return
+    }
+
+    const rawText = typeof payload?.text === 'string' ? payload.text : ''
+    const text = rawText.replace(/[\u0000-\u001F\u007F]/g, '').trim()
+    if (text.length < 1 || text.length > 240) {
+      reply({ ok: false, error: 'Message must be 1 to 240 characters.' })
+      return
+    }
+
+    if (!allowAction(chatRateLimits, player.id, CHAT_WINDOW_MS, CHAT_MAX_MESSAGES)) {
+      reply({ ok: false, error: 'Sending too fast. Please wait a moment.' })
+      return
+    }
+
+    const msg = {
+      id: player.id,
+      name: player.name,
+      channel,
+      text,
+      ts: Date.now(),
+    }
+
+    if (channel === 'global') {
+      io.to('joined').emit('chat:message', msg)
+    } else {
+      for (const [targetId, targetPlayer] of players) {
+        const targetSocket = socketsByPlayerId.get(targetId)
+        if (!targetSocket) continue
+        if (
+          targetId === player.id ||
+          (targetPlayer.room === player.room &&
+            Math.hypot(targetPlayer.x - player.x, targetPlayer.z - player.z) <= NEARBY_RADIUS_M)
+        ) {
+          targetSocket.emit('chat:message', msg)
+        }
+      }
+    }
+
+    reply({ ok: true })
+  })
+
+  socket.on('disconnect', () => {
+    if (!activePlayerId || socketsByPlayerId.get(activePlayerId) !== socket) return
+    const player = players.get(activePlayerId)
+    const changedBoats = removePlayerFromAllBoats(activePlayerId)
+    socketsByPlayerId.delete(activePlayerId)
+    players.delete(activePlayerId)
+
+    for (const boat of changedBoats) {
+      io.to('joined').emit('boat:state', boat)
+    }
+    if (player) {
+      socket.broadcast.emit('player:left', { id: player.id, name: player.name })
+    }
+    updateWorldEventParticipants()
+  })
+})
+
+let shuttingDown = false
+async function shutdown(signal) {
+  if (shuttingDown) return
+  shuttingDown = true
+  console.log(`Shutting down Veil of Lanterns server (${signal})...`)
+  try {
+    await storage.flush()
+  } catch (err) {
+    console.error('Error flushing storage on shutdown:', err)
+  }
+  io.close(() => {
+    httpServer.close(() => process.exit(0))
+  })
+  setTimeout(() => process.exit(0), 2000).unref()
+}
+
+process.on('SIGINT', () => shutdown('SIGINT'))
+process.on('SIGTERM', () => shutdown('SIGTERM'))
+
+httpServer.listen(PORT, '0.0.0.0', () => {
+  console.log(`Veil of Lanterns server listening on http://0.0.0.0:${PORT} (storage: ${storage.getMode()})`)
+})

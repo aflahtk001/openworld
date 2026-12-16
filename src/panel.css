@@ -1,0 +1,448 @@
+.dialog {
+  position: relative;
+  border: 1px solid #e9c28299;
+  border-radius: 15px;
+  box-shadow:
+    0 20px 80px #03082077,
+    inset 0 0 0 5px #1a2132,
+    inset 0 0 0 6px #e9cf9533;
+  background: linear-gradient(150deg, #24314bfa, #111327fa);
+  text-align: center;
+  padding: 30px;
+  max-height: 95dvh;
+  overflow-y: auto;
+  touch-action: pan-y;
+  max-width: 95vw;
+}
+.dialog h1 {
+  color: var(--gold);
+  margin: 0 0 16px;
+  font-size: clamp(19px, 3vw, 31px);
+}
+.dialog p {
+  font-size: 15px;
+  line-height: 1.55;
+  color: #e2e4f2;
+}
+.close {
+  position: absolute;
+  right: 16px;
+  top: 16px;
+  width: 34px;
+  height: 34px;
+  font: 26px Arial;
+  background: none;
+  border-color: #ffdfae55;
+}
+.map-window {
+  width: min(max(74vh, 485px), 820px, 81vw);
+}
+.map-window h1 {
+  margin-inline: 35px;
+}
+.atlas {
+  position: relative;
+  width: 100%;
+  border: 1px solid #ffdb9a88;
+  border-radius: 9px;
+  overflow: hidden;
+}
+.atlas canvas {
+  width: 100%;
+  display: block;
+}
+.pin {
+  position: absolute;
+  transform: translate(-50%, calc(-100% - 6px));
+  border-radius: 4px;
+  white-space: nowrap;
+  background: #0e152cdf;
+  padding: 3px 6px;
+  font-size: clamp(10px, 1.5vh, 15px);
+}
+.pin[data-place='Sakura Bay'] {
+  transform: translate(8px, -50%);
+}
+.pin[data-place='Jade Falls'] {
+  transform: translate(calc(-100% - 6px), -50%);
+}
+.pin[data-place='Hoshino Shrine'] {
+  transform: translate(-50%, 6px);
+}
+.pin[data-place='Arashi Summit'] {
+  transform: translate(-72%, -86%);
+}
+.pin[data-place='Willowbank'] {
+  transform: translate(-50%, 5px);
+}
+.pin[data-place='Stillwater Camp'] {
+  transform: translate(-50%, 6px);
+}
+.pin[data-place='Sunmirror Lake'] {
+  transform: translate(-40%, -106%);
+}
+.pin[data-place='Mount Arashi'] {
+  transform: translate(-50%, -95%);
+}
+.pin[data-place='Amberfield'] {
+  transform: translate(-42%, 4px);
+}
+.chosen {
+  background: #8b4e33;
+  color: white;
+  border-color: var(--gold);
+}
+.legend {
+  margin: 10px auto;
+  font-size: 13px;
+  color: var(--gold);
+}
+.legend span {
+  margin-left: 13px;
+}
+.map-players {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 8px auto 10px;
+}
+.map-players-label {
+  font-size: 12px;
+  color: #a9e6eb;
+  margin-right: 4px;
+}
+.map-players .player-pin {
+  position: static;
+  transform: none;
+  border-radius: 999px;
+  padding: 3px 10px;
+  font-size: 12px;
+  border: 1px solid #76e3e888;
+  background: #102438db;
+  color: #e6fbff;
+}
+.map-players .player-pin.chosen {
+  background: #1c5a6c;
+  border-color: var(--gold);
+  color: #fff9ea;
+}
+.route {
+  display: flex;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 12px;
+}
+.route button,
+.pause-window button {
+  border-radius: 6px;
+  padding: 10px 18px;
+}
+.pause-window {
+  width: min(365px, 77vw);
+  margin: auto;
+}
+.ornament {
+  font: 38px Georgia;
+  color: var(--gold);
+  margin-bottom: 10px;
+}
+.instructions {
+  display: grid;
+  grid-template-columns: auto auto;
+  gap: 9px;
+  text-align: left;
+  font-size: 14px;
+  padding: 19px 0;
+  border-block: 1px solid #fbe2b632;
+  margin: 20px auto;
+}
+.instructions b {
+  text-align: right;
+  letter-spacing: 0;
+}
+.pause-window button {
+  margin: 8px auto;
+  width: 100%;
+}
+.route button:first-child,
+.pause-window .primary {
+  color: #171834;
+  background: #ffdaa2;
+}
+.route button:first-child:hover,
+.primary:hover {
+  background: #ffedca;
+}
+.pause-window .reset-btn {
+  margin-top: 12px;
+  background: transparent;
+  border-color: #ffdfae38;
+  color: #aeb6d4;
+  font-size: 12px;
+  padding: 7px 12px;
+}
+.pause-window .reset-btn.armed {
+  border-color: #f08a7c;
+  color: #ffb9ad;
+  background: #461b2396;
+}
+@media (max-width: 600px) {
+  .dialog {
+    padding: 22px 12px;
+  }
+  .map-window {
+    width: 86vw;
+  }
+  .pin {
+    font-size: 9px;
+    padding: 2px 3px;
+  }
+  .pin[data-place='Hoshino Shrine'] {
+    transform: translate(-32%, 3px);
+  }
+  .pin[data-place='Arashi Summit'] {
+    transform: translate(-76%, -84%);
+  }
+  .pin[data-place='Mount Arashi'] {
+    transform: translate(-34%, -83%);
+  }
+  .pin[data-place='Snowbell Village'] {
+    transform: translate(-50%, 3px);
+  }
+  .dialog p,
+  .route button,
+  .instructions {
+    font-size: 12px;
+  }
+  .close {
+    top: 13px;
+    right: 12px;
+  }
+}
+@media (max-height: 565px) and (min-width: 640px) {
+  .dialog:has(.map-window) {
+    padding: 14px;
+  }
+  .map-window {
+    width: min(90vw, 107dvh + 220px);
+    display: grid;
+    grid-template-columns: minmax(320px, 108dvh) 1fr;
+    grid-template-rows: 1fr auto auto auto 1fr;
+    column-gap: 16px;
+    padding-right: 4px;
+  }
+  .map-window h1 {
+    grid-row: 2;
+    margin: 0;
+    font-size: 19px;
+  }
+  .map-window .atlas {
+    grid-column: 1;
+    grid-row: 1 / 7;
+    align-self: center;
+  }
+  .map-window .legend {
+    grid-row: 3;
+  }
+  .map-window p {
+    grid-row: 4;
+  }
+  .map-window p,
+  .map-window .legend {
+    font-size: 12px;
+  }
+  .map-window .route {
+    grid-row: 5;
+    align-self: start;
+  }
+  .map-window:has(.chosen) .legend,
+  .map-window:has(.chosen) p {
+    display: none;
+  }
+  .route button {
+    font-size: 12px;
+    padding: 7px 12px;
+  }
+  .pin {
+    font-size: 9px;
+    padding: 2px 4px;
+  }
+}
+#joinScreen {
+  position: fixed;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  z-index: 7;
+  background: #070d23b3;
+  backdrop-filter: blur(10px);
+}
+.join-window {
+  width: min(390px, 88vw);
+  margin: auto;
+}
+.join-sub {
+  margin-bottom: 14px;
+}
+#joinStatus {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 5px 12px;
+  margin-bottom: 18px;
+  border-radius: 999px;
+  background: #0c1229a8;
+  border: 1px solid #ffdfae40;
+  font-size: 12px;
+  letter-spacing: 0.04em;
+  color: #e9dfc6;
+}
+#joinForm {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  text-align: left;
+}
+.join-label {
+  font-size: 12px;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: var(--gold);
+}
+#joinName {
+  width: 100%;
+  padding: 11px 14px;
+  border-radius: 7px;
+  border: 1px solid #ffdfae80;
+  background: #0a1026d9;
+  color: #fff9ea;
+  font: inherit;
+  font-size: 16px;
+  transition:
+    border-color 0.2s,
+    box-shadow 0.2s;
+}
+#joinName::placeholder {
+  color: #a9aec888;
+}
+#joinName:focus {
+  outline: none;
+  border-color: var(--gold);
+  box-shadow: 0 0 0 2px #ffdc9433;
+}
+.join-error {
+  min-height: 18px;
+  font-size: 13px;
+  color: #ffb199;
+  line-height: 1.35;
+}
+.join-window button {
+  border-radius: 6px;
+  padding: 11px 18px;
+  width: 100%;
+}
+.join-window .primary {
+  color: #171834;
+  background: #ffdaa2;
+  font-weight: 600;
+}
+.join-window .primary:disabled {
+  opacity: 0.65;
+  cursor: wait;
+}
+.join-window .solo-btn {
+  margin-top: 2px;
+  background: #0b112a66;
+  border-color: #ffdfae45;
+  color: #d6d9ec;
+  font-size: 13px;
+  padding: 9px 14px;
+}
+.join-window .solo-btn:hover,
+.join-window .solo-btn:focus-visible {
+  background: #232d54cc;
+  border-color: #ffdfae99;
+  color: #fff9ea;
+}
+#avatarCustomizer {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 12px;
+  border-radius: 8px;
+  background: #0c132d99;
+  border: 1px solid #ffdfae38;
+  margin-top: 2px;
+}
+.custom-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+.custom-label {
+  font-size: 11px;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--gold);
+  min-width: 44px;
+}
+.swatch-group,
+.hat-group {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+}
+.join-window .swatch {
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border-radius: 50%;
+  background: var(--swatch, #203056);
+  border: 2px solid #ffffff40;
+  box-shadow: inset 0 0 0 1px #0004;
+  transition:
+    transform 0.15s,
+    border-color 0.15s,
+    box-shadow 0.15s;
+}
+.join-window .swatch:hover,
+.join-window .swatch:focus-visible {
+  background: var(--swatch, #203056);
+  transform: scale(1.1);
+  border-color: #ffe8b8;
+}
+.join-window .swatch[aria-pressed='true'] {
+  border-color: var(--gold);
+  box-shadow:
+    0 0 0 2px #101733,
+    0 0 0 3.5px var(--gold);
+  transform: scale(1.1);
+}
+.join-window .hat-btn {
+  width: auto;
+  padding: 4px 10px;
+  border-radius: 999px;
+  font-size: 12px;
+  background: #0b112a96;
+  border: 1px solid #ffdfae4d;
+  color: #e4e6f5;
+  transition:
+    background 0.15s,
+    color 0.15s,
+    border-color 0.15s;
+}
+.join-window .hat-btn[aria-pressed='true'] {
+  background: #ffdaa2;
+  color: #171834;
+  border-color: var(--gold);
+  font-weight: 600;
+}

@@ -1,0 +1,284 @@
+import * as T from 'three'
+import { Reflector } from 'three/addons/objects/Reflector.js'
+import { skyImage, paint, rand, pi, cos, sin, clamp, halo } from './art.js'
+import { winter } from './terrain.js'
+
+function makeSky() {
+  const sky = new T.Mesh(
+    new T.SphereGeometry(350, 48, 32),
+    new T.ShaderMaterial({
+      side: T.BackSide,
+      depthWrite: false,
+      uniforms: { sky: { value: skyImage }, winter: { value: 0 } },
+      vertexShader: `
+      varying vec3 worldDir;
+      void main() {
+        worldDir=position;
+        vec4 p=projectionMatrix*vec4(mat3(viewMatrix)*position,1.);
+        gl_Position=p.xyww;
+      }`,
+      fragmentShader: `
+      varying vec3 worldDir;
+      uniform sampler2D sky;
+      uniform float winter;
+      void main(){
+        vec3 ray=normalize(worldDir);
+        float u=atan(ray.x,-ray.z)/3.14159+.31;
+        float v=asin(ray.y)*1.04+.236;
+        vec3 col=texture2D(sky,vec2(u,clamp(v,.005,.995))).rgb;
+        col=mix(col,vec3(.006,.009,.075),smoothstep(.85,1.1,v));
+        col=mix(col,vec3(.22,.32,.61),1.-smoothstep(.174,.268,v));
+        float r=distance(ray,normalize(vec3(.33,.28,-1.)));
+        col+=vec3(1.,.55,.23)*(.22*exp(-r*5.)+.7*exp(-r*24.));
+        col=mix(col,vec3(1.,.96,.79),1.-smoothstep(.037,.039,r));
+        col=mix(col,col*vec3(.42,.67,.87)+vec3(.024,.052,.085),winter);
+        gl_FragColor=vec4(col,1.);
+        #include <colorspace_fragment>
+      }`,
+    }),
+  )
+  sky.frustumCulled = false
+  sky.renderOrder = -100
+  return sky
+}
+
+function makeWater() {
+  const noise = paint(256, 256, (c) => {
+    const img = c.createImageData(256, 256)
+    for (let i = 0; i < img.data.length; i += 4) {
+      img.data[i] = rand(0, 255)
+      img.data[i + 1] = rand(0, 255)
+      img.data[i + 3] = 255
+    }
+    c.putImageData(img, 0, 0)
+  })
+  noise.colorSpace = T.NoColorSpace
+  noise.anisotropy = 1
+  const shader = {
+    uniforms: {
+      ...Reflector.ReflectorShader.uniforms,
+      time: { value: 0 },
+      noise: { value: noise },
+      range: { value: 225 },
+    },
+    vertexShader: `
+      varying vec4 vUv;
+      varying vec3 world;
+      uniform mat4 textureMatrix;
+      void main(){
+        vec4 pos=vec4(position,1.);
+        vUv=textureMatrix*pos;
+        world=(modelMatrix*pos).xyz;
+        gl_Position=projectionMatrix*modelViewMatrix*pos;
+      }`,
+    fragmentShader: `
+      varying vec4 vUv;
+      varying vec3 world;
+      uniform sampler2D tDiffuse, noise;
+      uniform float time,range;
+      void main(){
+        vec2 p=world.xz;
+        float dist=length(world-cameraPosition);
+        vec2 uv=vUv.xy/vUv.w;
+        vec2 a=texture2D(noise,p*vec2(.006,.019)+vec2(.004,.009)*time).rg;
+        vec2 b=texture2D(noise,p*vec2(.012,.047)-vec2(.005,.012)*time+a*.002).rg;
+        vec2 ripple=(a+.65*b-.825);
+        ripple.y+=sin(p.x*1.6+time+sin(p.y*5.))*.16;
+        uv+=ripple*vec2(.024,.078)*min(1.,14./dist+.32);
+        vec3 reflected=texture2D(tDiffuse,clamp(uv,.001,.999)).rgb;
+        float angle=clamp(1.-cameraPosition.y/dist,0.,1.);
+        vec3 sea=mix(vec3(.003,.17,.23),vec3(.014,.045,.15),angle);
+        vec3 col=sea*(1.+ripple.y*.38)+reflected*vec3(.89,.81,.87)*(.35+.51*angle);
+        float sparkle=smoothstep(.54,.69,ripple.y)*smoothstep(.55,.85,b.x);
+        col+=vec3(.94,.87,.58)*sparkle;
+        vec3 gaze=(world-cameraPosition)/dist;
+        vec3 sunReflection=normalize(vec3(.33,-.28,-1.));
+        vec2 delta=gaze.xy-sunReflection.xy+ripple*.13;
+        float path=exp(-delta.x*delta.x*115.-delta.y*delta.y*9.)*smoothstep(.7,.93,-gaze.z);
+        col+=vec3(1.,.55,.22)*path*(.08+1.42*smoothstep(.12,.4,ripple.x));
+        col=mix(col,vec3(.22,.32,.61),smoothstep(range*.29,range,dist));
+        gl_FragColor=vec4(col,1.);
+        #include <colorspace_fragment>
+      }`,
+  }
+  const water = new Reflector(new T.PlaneGeometry(2400, 2400), {
+    textureWidth: 960,
+    textureHeight: 540,
+    multisample: 0,
+    shader,
+  })
+  water.rotation.x = -pi / 2
+  return water
+}
+
+export function waterfall(parent, x, z, y, h, w, angle = 0) {
+  const group = new T.Group()
+  parent.add(group)
+  group.position.set(x, y, z)
+  group.rotation.y = angle
+  const foam = paint(256, 256, (c) => {
+    c.fillStyle = '#438cca'
+    c.fillRect(0, 0, 256, 256)
+    for (let i = 0; i < 2300; i++) {
+      c.fillStyle = 'rgba(240,254,255,' + rand(0.03, 0.58) + ')'
+      const u = rand(0, 256),
+        v = rand(0, 256),
+        height = rand(4, 140)
+      c.fillRect(u, v, rand(0.3, 4), height)
+      c.fillRect(u, v - 256, 2, height)
+    }
+  })
+  foam.repeat.set(w * 0.34, h * 0.095)
+  const geo = new T.PlaneGeometry(w, h, 28, 20)
+  const pos = geo.attributes.position
+  for (let i = 0; i < pos.count; i++) {
+    const y = pos.getY(i),
+      u = y / h + 0.5
+    pos.setZ(i, 1.7 * Math.sqrt(Math.max(0, 1 - u)) + sin(pos.getX(i) * 6) * 0.16)
+    pos.setX(i, pos.getX(i) * (1 + 0.2 * (1 - u)))
+  }
+  const fall = new T.Mesh(
+    geo,
+    new T.MeshBasicMaterial({ map: foam, transparent: true, opacity: 0.86, side: T.DoubleSide }),
+  )
+  group.add(fall)
+  fall.position.y = h / 2
+  const mist = []
+  const material = new T.SpriteMaterial({
+    map: halo,
+    color: 0xb6eaff,
+    opacity: 0.4,
+    depthWrite: false,
+    blending: T.AdditiveBlending,
+  })
+  for (let i = 0; i < 15; i++) {
+    const s = new T.Sprite(material)
+    s.position.set(rand(-w * 0.55, w * 0.55), 0, rand(0, 2))
+    group.add(s)
+    mist.push(s)
+  }
+  return (time) => {
+    foam.offset.y = time * 0.82
+    mist.forEach((s, i) => {
+      const t = (time * 0.52 + i * 0.32) % 1
+      s.scale.setScalar(3 + 4 * sin(pi * t))
+      s.position.y = 2 * t
+    })
+  }
+}
+
+// Small flocks glide above the waterways. Use one draw call for both wings
+// of every bird and skip the flap for part of each circuit.
+function birds(scene) {
+  const wing = new T.BufferGeometry()
+  wing.setAttribute(
+    'position',
+    new T.Float32BufferAttribute(
+      [
+        0, 0, 0.29, 0.56, 0.19, 0.04, 0, 0, -0.18, 0.56, 0.19, 0.04, 0.54, 0.17, -0.21, 0, 0, -0.18, 0.56,
+        0.19, 0.04, 1.17, 0.21, -0.41, 0.54, 0.17, -0.21,
+      ],
+      3,
+    ),
+  )
+  const flock = new T.InstancedMesh(
+    wing,
+    new T.MeshBasicMaterial({ color: 0x292237, side: T.DoubleSide }),
+    36,
+  )
+  const pose = new T.Object3D()
+  flock.frustumCulled = false
+  scene.add(flock)
+  const routes = [
+    [-14, 60, 45, 56, 31],
+    [132, 123, 31, 49, 30],
+    [-228, -32, 36, 73, 40],
+  ]
+  return (time) => {
+    let index = 0
+    for (const [x, z, y, rx, rz] of routes) {
+      for (let i = 0; i < 6; i++) {
+        const a = time * 0.105 + i * 0.087 + x * 0.07
+        const r = 1 - 0.056 * i
+        pose.position.set(x + rx * r * cos(a), y + i * 0.87 + sin(3 * a + i), z + rz * r * sin(a))
+        const heading = Math.atan2(-rx * sin(a), rz * cos(a))
+        const flap = 0.13 + Math.max(0, sin(time * 0.83 + i)) * sin(time * 8 + i) * 0.43
+        for (const side of [-1, 1]) {
+          pose.rotation.set(0, heading + (side < 0 ? pi : 0), flap + side * 0.16, 'YXZ')
+          pose.scale.set(1, 1, side)
+          pose.updateMatrix()
+          flock.setMatrixAt(index++, pose.matrix)
+        }
+      }
+    }
+    flock.instanceMatrix.needsUpdate = true
+  }
+}
+export function atmosphere(scene) {
+  const glide = birds(scene)
+  const sky = makeSky(),
+    water = makeWater()
+  const sun = new T.DirectionalLight(0xffdcc3, 2.05)
+  sun.position.set(-45, 58, -30)
+  const fill = new T.DirectionalLight(0xffb3af, 0.54)
+  fill.position.set(20, 9, 25)
+  scene.add(sky, water, sun, fill, new T.HemisphereLight(0xd6dcff, 0x9178b9, 1.48))
+  scene.fog = new T.FogExp2(0x8298d7, 0.0073)
+
+  const petals = new T.InstancedMesh(
+    new T.SphereGeometry(1, 5, 3),
+    new T.MeshBasicMaterial({ side: T.DoubleSide }),
+    420,
+  )
+  const flakes = []
+  const shape = new T.Object3D()
+  petals.frustumCulled = false
+  for (let i = 0; i < petals.count; i++) {
+    flakes.push({
+      x: rand(-19, 19),
+      y: rand(0, 19),
+      z: rand(-19, 19),
+      v: rand(0.62, 1.62),
+      size: rand(0.019, 0.064),
+    })
+    petals.setColorAt(i, new T.Color().setHSL(0.94, rand(0.65, 1), rand(0.72, 0.94)))
+  }
+  scene.add(petals)
+  let ice = false
+  function wrap(x, period) {
+    return x - period * Math.floor(x / period)
+  }
+  return (time, player) => {
+    glide(time)
+    const snow = winter(player.x, player.z)
+    const altitude = clamp((player.y - 14) / 72, 0, 1)
+    const rural = clamp((Math.hypot(player.x, player.z) - 55) / 80, 0, 1)
+    sky.material.uniforms.winter.value = snow
+    const haze = 0.0073 - 0.0037 * rural + 0.0021 * snow
+    scene.fog.density = T.MathUtils.lerp(haze, 0.00205, altitude)
+    water.material.uniforms.range.value = 1.65 / scene.fog.density
+    water.material.uniforms.time.value = time
+    if (ice !== snow > 0.55) {
+      ice = !ice
+      flakes.forEach((f, i) => petals.setColorAt(i, new T.Color(ice ? 0xfffaff : 0xffafd5)))
+      petals.instanceColor.needsUpdate = true
+    }
+    petals.count = Math.round(420 * (1 - rural * (1 - snow)))
+    for (let i = 0; i < petals.count; i++) {
+      const f = flakes[i]
+      const t = time * f.v
+      shape.position.set(
+        player.x + wrap(f.x + t * 0.85 - player.x, 38) - 19 + sin(i + t),
+        player.y + wrap(f.y - t - player.y, 19) - 3,
+        player.z + wrap(f.z + t * 0.21 - player.z, 38) - 19 + cos(t + i),
+      )
+      shape.rotation.set(t * 2, i + t, t * 1.8)
+      const s = f.size
+      if (ice) shape.scale.setScalar(s * 0.58)
+      else shape.scale.set(s, s * 0.51, s * 0.09)
+      shape.updateMatrix()
+      petals.setMatrixAt(i, shape.matrix)
+    }
+    petals.instanceMatrix.needsUpdate = true
+  }
+}

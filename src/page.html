@@ -1,0 +1,265 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no" />
+    <meta name="theme-color" content="#101835" />
+    <title>Veil of Lanterns</title>
+    <!-- styles -->
+  </head>
+  <body>
+    <main id="game">
+      <canvas id="world" aria-label="Veil of Lanterns, third person exploration game"></canvas>
+      <div id="veil"></div>
+      <div id="nameplates" aria-hidden="true"></div>
+      <div id="hud">
+        <header>
+          <div id="place">
+            <svg viewBox="0 0 64 64" class="seal" fill="none" stroke="currentColor" stroke-width="1.55">
+              <circle cx="32" cy="32" r="28" opacity=".8" stroke-width="1" />
+              <path d="M1 32h6m50 0h6M32 1v9m0 44v9" />
+              <path
+                d="M32 11v6m-12 7q8-1 12-7 4 6 12 7l-3 1H23zm-4 10q11-1 16-8 5 7 16 8l-4 1H20zm-3 10q12-1 19-9 7 8 19 9l-4 1H17z"
+                fill="currentColor"
+                stroke-linejoin="round"
+              />
+              <path d="M25 25v7m14-7v7M22 35v7m20-7v7M20 45v6m24-6v6M17 51h30m-16 0v-5h3v5" />
+            </svg>
+            <div>
+              <h1 id="region">Sakura Bay</h1>
+              <div id="sub">
+                <svg viewBox="0 0 24 24"><path d="M20 15A9 9 0 0 1 9 4a9 9 0 1 0 11 11ZM17 3v6m-3-3h6" /></svg
+                ><span id="weather">Twilight</span>
+              </div>
+            </div>
+          </div>
+          <canvas
+            id="compass"
+            width="840"
+            height="152"
+            aria-label="Compass and distance to tracked lantern"
+          ></canvas>
+          <nav>
+            <div id="voiceControls" role="group" aria-label="Proximity voice controls">
+              <button
+                id="voiceToggle"
+                type="button"
+                data-voice-state="off"
+                title="Join proximity voice"
+                aria-label="Join proximity voice"
+              >
+                <svg viewBox="0 0 24 24" aria-hidden="true">
+                  <path d="M12 3a3 3 0 0 0-3 3v5a3 3 0 0 0 6 0V6a3 3 0 0 0-3-3Z" />
+                  <path d="M5 11a7 7 0 0 0 14 0M12 18v3m-3 0h6" />
+                </svg>
+                <span id="voiceLabel">Voice Off</span>
+              </button>
+              <button
+                id="pttToggle"
+                type="button"
+                aria-pressed="false"
+                title="Toggle Push-to-Talk (V)"
+                aria-label="Push to Talk"
+              >
+                PTT
+              </button>
+            </div>
+            <button
+              id="onlineBadge"
+              type="button"
+              title="Online travelers"
+              aria-expanded="false"
+              aria-controls="playersDrawer"
+            >
+              <span class="status-dot" data-status="disconnected"></span>
+              <span id="onlineCount">0 online</span>
+            </button>
+            <button id="mapButton" title="World map (M)" aria-label="World map">
+              <svg viewBox="0 0 24 24">
+                <path d="m2 5 7-2.5 6 2.5 7-2v16l-7 2-6-2.5L2 21zm7-2.5v16m6-13.5v16" />
+              </svg>
+            </button>
+            <button id="sound" title="Toggle sound (F)" aria-label="Toggle sound">
+              <svg viewBox="0 0 24 24">
+                <path d="M3 9v6h4l5 4V5L7 9z" />
+                <path id="waves" d="M15.5 9a4 4 0 0 1 0 6M18 6a8 8 0 0 1 0 12" />
+              </svg>
+            </button>
+            <button id="pause" aria-label="Pause" title="Pause (Esc)">
+              <svg viewBox="0 0 24 24"><path stroke-width="3.4" d="M8.5 5v14m7-14v14" /></svg>
+            </button>
+          </nav>
+          <div id="playersDrawer" hidden role="region" aria-label="Online travelers"></div>
+        </header>
+        <div id="quest">
+          <svg id="emblem" viewBox="0 0 56 62" fill="none" stroke="currentColor" stroke-width="1.4">
+            <path d="M28 4 52 31 28 58 4 31Z" fill="#19152a80" />
+            <path d="M28 0v9m0 44v9M0 31h9m38 0h9M23 20h10m-10 21h10m-5-27v5m0 23v6" />
+            <path d="M23 22q-10 9 0 17h10q10-8 0-17z" fill="#f58b33" />
+            <path d="M27 22q-5 9 0 17h2q5-8 0-17z" fill="#fff2a8" />
+          </svg>
+          <div>
+            <h2 id="questName">The Seven Lights</h2>
+            <div class="progress"><span id="goal">Collect spirit lanterns</span><b id="count">0 / 7</b></div>
+            <div class="progress shared-progress" id="sharedProgress">
+              <span>Valley Spirits</span><b id="sharedCount">0 / 7</b>
+            </div>
+          </div>
+        </div>
+        <div id="keys">
+          <span><kbd>W A S D</kbd>Move</span
+          ><span
+            ><svg viewBox="0 0 24 24">
+              <rect x="5" y="2" width="14" height="20" rx="7" />
+              <path d="M12 2v8M5 10h14" /></svg
+            >Drag to look</span
+          ><span><kbd>Shift</kbd>Run</span><span><kbd>Space</kbd>Jump</span>
+        </div>
+        <button id="use" hidden></button>
+        <div id="notice" role="status"></div>
+        <div id="worldEventBanner" hidden role="status" aria-live="polite"></div>
+        <aside id="chatDock" aria-label="Traveler chat">
+          <div id="chatBar">
+            <div id="chatTabs" role="tablist" aria-label="Chat channels">
+              <button type="button" class="chat-tab active" data-channel="global" role="tab" aria-selected="true">
+                Global
+              </button>
+              <button type="button" class="chat-tab" data-channel="nearby" role="tab" aria-selected="false">
+                Nearby
+              </button>
+            </div>
+            <button
+              id="chatToggle"
+              type="button"
+              aria-label="Toggle chat"
+              aria-expanded="true"
+              aria-controls="chatBody"
+              title="Toggle chat"
+            >
+              Chat
+            </button>
+          </div>
+          <div id="chatBody">
+            <div id="chatLog" role="log" aria-live="polite"></div>
+            <form id="chatForm" autocomplete="off">
+              <input
+                id="chatInput"
+                type="text"
+                maxlength="240"
+                placeholder="Press Enter or T to chat…"
+                aria-label="Chat message"
+              />
+              <button id="chatSend" type="submit" aria-label="Send message">Send</button>
+            </form>
+          </div>
+        </aside>
+        <aside id="emoteBar" aria-label="Emotes and reactions">
+          <button
+            id="emoteToggle"
+            type="button"
+            aria-label="Toggle emotes"
+            aria-expanded="true"
+            aria-controls="emoteActions"
+            title="Emotes & reactions"
+          >
+            ✨
+          </button>
+          <div id="emoteActions">
+            <div class="emote-group" role="group" aria-label="Emotes">
+              <button type="button" class="emote-btn" data-emote="wave" title="Wave (1)" aria-label="Wave (1)">
+                <span>👋</span><kbd>1</kbd>
+              </button>
+              <button type="button" class="emote-btn" data-emote="dance" title="Dance (2)" aria-label="Dance (2)">
+                <span>💃</span><kbd>2</kbd>
+              </button>
+              <button type="button" class="emote-btn" data-emote="bow" title="Bow (3)" aria-label="Bow (3)">
+                <span>🙇</span><kbd>3</kbd>
+              </button>
+              <button type="button" class="emote-btn" data-emote="cheer" title="Cheer (4)" aria-label="Cheer (4)">
+                <span>✨</span><kbd>4</kbd>
+              </button>
+              <button type="button" class="emote-btn" data-emote="sit" title="Sit (5)" aria-label="Sit (5)">
+                <span>🧘</span><kbd>5</kbd>
+              </button>
+              <button type="button" class="emote-btn" data-emote="lantern" title="Lantern (6)" aria-label="Lantern (6)">
+                <span>🏮</span><kbd>6</kbd>
+              </button>
+            </div>
+            <div class="emote-sep" aria-hidden="true"></div>
+            <div class="reaction-group" role="group" aria-label="Quick reactions">
+              <button type="button" class="reaction-btn" data-reaction="❤️" title="Love" aria-label="React ❤️">❤️</button>
+              <button type="button" class="reaction-btn" data-reaction="🌸" title="Sakura" aria-label="React 🌸">🌸</button>
+              <button type="button" class="reaction-btn" data-reaction="👏" title="Clap" aria-label="React 👏">👏</button>
+            </div>
+          </div>
+        </aside>
+        <div id="stick"><i></i></div>
+        <button id="jump" aria-label="Jump">
+          <svg viewBox="0 0 24 24"><path d="M12 20V4m-7 7 7-7 7 7" /></svg>
+        </button>
+      </div>
+      <section id="panel" hidden></section>
+      <section id="joinScreen" hidden role="dialog" aria-modal="true" aria-labelledby="joinTitle">
+        <div class="dialog join-window">
+          <div class="ornament">✧</div>
+          <h1 id="joinTitle">Veil of Lanterns</h1>
+          <p class="join-sub">Enter your traveler name to join the valley — your progress saves automatically.</p>
+          <div id="joinStatus" data-status="disconnected">
+            <span class="status-dot" data-status="disconnected"></span>
+            <span id="joinStatusText">Connecting to valley…</span>
+          </div>
+          <form id="joinForm" novalidate autocomplete="off">
+            <label class="join-label" for="joinName">Traveler Name</label>
+            <input
+              id="joinName"
+              type="text"
+              maxlength="20"
+              placeholder="Traveler"
+              autocomplete="nickname"
+              spellcheck="false"
+            />
+            <div id="avatarCustomizer" aria-label="Outfit customization">
+              <div class="custom-row">
+                <span class="custom-label">Coat</span>
+                <div class="swatch-group" id="coatSwatches" role="radiogroup" aria-label="Coat color">
+                  <button type="button" class="swatch" data-coat="indigo" style="--swatch:#203056" aria-label="Indigo coat" aria-pressed="true"></button>
+                  <button type="button" class="swatch" data-coat="crimson" style="--swatch:#7a2330" aria-label="Crimson coat" aria-pressed="false"></button>
+                  <button type="button" class="swatch" data-coat="jade" style="--swatch:#1f5148" aria-label="Jade coat" aria-pressed="false"></button>
+                  <button type="button" class="swatch" data-coat="violet" style="--swatch:#422b64" aria-label="Violet coat" aria-pressed="false"></button>
+                  <button type="button" class="swatch" data-coat="slate" style="--swatch:#3a556e" aria-label="Slate coat" aria-pressed="false"></button>
+                  <button type="button" class="swatch" data-coat="amber" style="--swatch:#8a5624" aria-label="Amber coat" aria-pressed="false"></button>
+                </div>
+              </div>
+              <div class="custom-row">
+                <span class="custom-label">Scarf</span>
+                <div class="swatch-group" id="scarfSwatches" role="radiogroup" aria-label="Scarf accent">
+                  <button type="button" class="swatch" data-scarf="crimson" style="--swatch:#e32628" aria-label="Crimson scarf" aria-pressed="true"></button>
+                  <button type="button" class="swatch" data-scarf="gold" style="--swatch:#ffc66d" aria-label="Gold scarf" aria-pressed="false"></button>
+                  <button type="button" class="swatch" data-scarf="sakura" style="--swatch:#f08cae" aria-label="Sakura scarf" aria-pressed="false"></button>
+                  <button type="button" class="swatch" data-scarf="teal" style="--swatch:#34a89a" aria-label="Teal scarf" aria-pressed="false"></button>
+                  <button type="button" class="swatch" data-scarf="ivory" style="--swatch:#f3ead8" aria-label="Ivory scarf" aria-pressed="false"></button>
+                </div>
+              </div>
+              <div class="custom-row">
+                <span class="custom-label">Hat</span>
+                <div class="hat-group" id="hatChoices" role="radiogroup" aria-label="Hat style">
+                  <button type="button" class="hat-btn" data-hat="straw" aria-pressed="true">Straw</button>
+                  <button type="button" class="hat-btn" data-hat="midnight" aria-pressed="false">Midnight</button>
+                  <button type="button" class="hat-btn" data-hat="crimson" aria-pressed="false">Crimson</button>
+                </div>
+              </div>
+            </div>
+            <div id="joinError" class="join-error" role="alert" aria-live="polite"></div>
+            <button id="joinSubmit" type="submit" class="primary">Enter the Valley</button>
+            <button id="joinSolo" type="button" class="solo-btn">Explore Solo</button>
+          </form>
+        </div>
+      </section>
+      <div id="loading">
+        <h1>Veil of Lanterns</h1>
+        <div>Lighting the valley…</div>
+      </div>
+    </main>
+    <!-- game -->
+  </body>
+</html>

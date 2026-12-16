@@ -1,0 +1,1539 @@
+import './style.css'
+import './panel.css'
+import * as T from 'three'
+import { V, pi, cos, sin, abs, min, max, clamp, hypot } from './art.js'
+import { makeWorld } from './world.js'
+import { traveler } from './traveler.js'
+import { makeRoom, insideLight } from './rooms.js'
+import { guests, spirit } from './people.js'
+import { festival } from './details.js'
+import { sailing, inBounds } from './sailing.js'
+import { interfacePanels } from './interface.js'
+import { createNetwork } from './network.js'
+import { createChat } from './chat.js'
+import { createVoice } from './voice.js'
+import { soundscape } from './audio.js'
+import { ground, home, doors, spirits, region, blocked, bridgeRails } from './land.js'
+import { atPeak, onMountain, summit, terrainHeight, winter } from './terrain.js'
+
+const $ = (id) => document.getElementById(id)
+const canvas = $('world')
+const context = canvas.getContext('webgl2', { antialias: true, powerPreference: 'high-performance' })
+if (!context) {
+  $('loading').lastElementChild.textContent = 'Enable WebGL 2 in your browser to play.'
+  throw new Error('WebGL 2 is unavailable')
+}
+const renderer = new T.WebGLRenderer({ canvas, context })
+const camera = new T.PerspectiveCamera(55, 1, 0.065, 1300)
+function resize() {
+  const ratio = min(devicePixelRatio, 1.6, Math.sqrt(2600000 / (innerWidth * innerHeight)))
+  renderer.setPixelRatio(ratio)
+  renderer.setSize(innerWidth, innerHeight, false)
+  camera.aspect = innerWidth / innerHeight
+  camera.fov = camera.aspect < 0.85 ? 70 : 55
+  camera.updateProjectionMatrix()
+}
+resize()
+window.addEventListener('resize', resize)
+const outside = makeWorld()
+const villagers = guests(outside.scene)
+const skyLanterns = festival(outside.scene)
+const spiritsInWorld = spirits.map((light, i) => {
+  if (light.room !== undefined) return
+  return spirit(outside.scene, light.x, light.z, ground(light.x, light.z))
+})
+const music = soundscape($('sound'))
+const hero = traveler()
+let area = outside
+area.scene.add(hero.root, hero.shadow)
+const player = V(home.x, ground(home.x, home.z), home.z)
+const sea = sailing(outside, hero, player)
+const focus = player.clone()
+let zoom = 7.45
+let boomLength = zoom
+let movementBasis = 0
+let previousInput = null
+let manualUntil = 0
+let following = false
+let panorama = false
+let yaw = 0,
+  pitch = 0.092,
+  velocity = 0,
+  air = false,
+  elapsed = 0,
+  last = 0,
+  currentSpeed = 0
+const held = new Set()
+const stick = { x: 0, y: 0 }
+const drag = { id: null, x: 0, y: 0 }
+const floor = (x, z) => (area === outside ? ground(x, z) : 0)
+const rooms = new Map()
+const remotePlayers = new Map()
+const boatStates = new Map()
+const REMOTE_COLORS = [0x3a6ea5, 0x7b4b94, 0x2f7f6f, 0xb85c38, 0x4c5b9a, 0x9b4d6a, 0x3b7a57, 0x8f6b32]
+const TIMED_EMOTES = new Set(['wave', 'bow', 'cheer'])
+const EMOTE_KEYS = {
+  Digit1: 'wave',
+  Digit2: 'dance',
+  Digit3: 'bow',
+  Digit4: 'cheer',
+  Digit5: 'sit',
+  Digit6: 'lantern',
+}
+const meetTargetId = (() => {
+  try {
+    return new URLSearchParams(window.location.search).get('meet') || null
+  } catch {
+    return null
+  }
+})()
+let room = -1,
+  nearby = null,
+  tracked = null,
+  noticeTimer,
+  localName = '',
+  joinedOnline = false,
+  joinPrompted = false,
+  meetConsumed = false,
+  lastDrawerRefresh = 0,
+  lastEventRefresh = 0,
+  localEmote = null,
+  localEmoteUntil = 0,
+  currentHeroAvatar = null,
+  sharedLanterns = [],
+  currentWorldEvent = null,
+  boatActionPending = false
+const progress = { found: [], visited: ['Sakura Bay'] }
+const key = 'lanterns-progress-v1'
+try {
+  const data = JSON.parse(localStorage.getItem(key))
+  if (Array.isArray(data?.found) && Array.isArray(data?.visited)) {
+    progress.found = spirits.map((_, i) => i).filter((i) => data.found.includes(i))
+    progress.visited.push(...data.visited.filter((name) => name !== 'Sakura Bay'))
+  }
+} catch {}
+function save() {
+  try {
+    localStorage.setItem(key, JSON.stringify(progress))
+  } catch {}
+}
+function notify(message) {
+  $('notice').textContent = message
+  $('notice').classList.add('show')
+  clearTimeout(noticeTimer)
+  noticeTimer = setTimeout(() => $('notice').classList.remove('show'), 3000)
+}
+function resetCamera(heading, elevation) {
+  yaw = heading
+  pitch = elevation
+  manualUntil = 0
+  previousInput = null
+  following = false
+  hero.root.rotation.y = -heading
+  focus.copy(player)
+  boomLength = cameraDistance()
+}
+function viewFromSummit(active) {
+  panorama = active
+  $('hud').classList.toggle('panorama', active)
+  resetCamera(active ? 0.29 : 0.14, active ? 0.313 : 0.44)
+}
+function teleport(index, location, heading = 0) {
+  stop()
+  if (panorama) viewFromSummit(false)
+  if (sea.active) {
+    const bid = sea.boatId
+    sea.reset()
+    if (joinedOnline && bid >= 0) network.disembarkBoat(bid)
+  } else {
+    sea.reset()
+  }
+  room = index
+  if (index >= 0 && !rooms.has(index)) {
+    const roomData = makeRoom(index)
+    if (spirits.some((l) => l.room === index))
+      roomData.light = spirit(roomData.scene, insideLight.x, insideLight.z, 0)
+    rooms.set(index, roomData)
+  }
+  area = room < 0 ? outside : rooms.get(room)
+  area.scene.add(hero.root, hero.shadow)
+  player.set(location.x, floor(location.x, location.z), location.z)
+  resetCamera(
+    heading,
+    room >= 0 ? 0.14 : atPeak(player.x, player.z) ? 0.44 : onMountain(player.x, player.z) ? -0.36 : 0.092,
+  )
+  velocity = 0
+  air = false
+  nearby = null
+  $('use').hidden = true
+  $('notice').classList.remove('show')
+  setLocalEmote(null, false)
+  if (index >= 0) notify('Walk back to the doors to leave')
+  syncAllRemotesScene()
+  if (joinedOnline) {
+    refreshOnlinePlayers()
+    network.sendMove(getLocalState())
+  }
+}
+
+function meetPlayer(target) {
+  if (!target) return
+  const live = (target.id != null ? remotePlayers.get(target.id) : null) || target
+  const angle = typeof live.rotY === 'number' && Number.isFinite(live.rotY) ? live.rotY : 0
+  const fx = typeof live.pos?.x === 'number' ? live.pos.x : typeof live.x === 'number' ? live.x : home.x
+  const fz = typeof live.pos?.z === 'number' ? live.pos.z : typeof live.z === 'number' ? live.z : home.z
+  const targetRoom = Number.isInteger(live.room) && live.room >= 0 && live.room < doors.length ? live.room : -1
+  let tx = fx + Math.cos(angle) * 2.5
+  let tz = fz + Math.sin(angle) * 2.5
+  if (targetRoom >= 0) {
+    tx = clamp(tx, -6.8, 6.8)
+    tz = clamp(tz, -7.8, 7.8)
+  }
+  teleport(targetRoom, { x: tx, z: tz }, angle)
+  notify(`Joined near ${live.name || 'friend'}`)
+}
+
+const panels = interfacePanels({
+  progress,
+  stop,
+  walls: outside.walls,
+  position: () => ({ player: room < 0 ? player : doors[room], yaw }),
+  travel: (d) => teleport(-1, d, d.heading ?? 0),
+  track: (i) => {
+    tracked = i
+    notify('Tracking ' + spirits[i].name)
+  },
+  remotePlayers: () =>
+    Array.from(remotePlayers.values()).map((r) => ({
+      id: r.id,
+      name: r.name,
+      x: r.pos.x,
+      y: r.pos.y,
+      z: r.pos.z,
+      room: r.room,
+      boatId: r.boatId,
+      avatar: r.avatarData,
+    })),
+  worldEvent: () => currentWorldEvent,
+  onMeetPlayer: meetPlayer,
+  onResetProgress: () => {
+    progress.found.length = 0
+    progress.visited.splice(0, progress.visited.length, 'Sakura Bay')
+    tracked = null
+    save()
+    if (joinedOnline) {
+      network.syncProgress({ found: progress.found, visited: progress.visited })
+    }
+    updateQuest()
+    notify('Local progress reset')
+  },
+})
+
+function avatarKey(avatar) {
+  if (!avatar || typeof avatar !== 'object') return ''
+  return `${avatar.coat || ''}:${avatar.scarf || ''}:${avatar.hat || ''}`
+}
+
+function applyHeroAvatar(nextAvatar) {
+  if (!nextAvatar) return
+  const key = avatarKey(nextAvatar)
+  if (currentHeroAvatar === key) return
+  currentHeroAvatar = key
+  const next = traveler({ avatar: nextAvatar })
+  next.root.position.copy(hero.root.position)
+  next.root.rotation.copy(hero.root.rotation)
+  next.root.visible = hero.root.visible
+  next.shadow.position.copy(hero.shadow.position)
+  next.shadow.quaternion.copy(hero.shadow.quaternion)
+  next.shadow.visible = hero.shadow.visible
+  const parent = hero.root.parent || area.scene
+  hero.dispose()
+  hero.root = next.root
+  hero.shadow = next.shadow
+  hero.update = next.update
+  hero.dispose = next.dispose
+  parent.add(hero.root, hero.shadow)
+}
+
+function replaceRemoteAvatar(remote, nextAvatar) {
+  if (!remote || !nextAvatar) return
+  const key = avatarKey(nextAvatar)
+  if (remote.avatarKey === key) return
+  remote.avatarKey = key
+  remote.avatarData = { ...nextAvatar }
+  const next = traveler({ avatar: nextAvatar })
+  next.root.position.copy(remote.pos)
+  next.root.rotation.y = remote.rotY
+  next.shadow.position.set(remote.pos.x, remote.pos.y + 0.045, remote.pos.z)
+  const parent = remote.avatar.root.parent
+  remote.avatar.dispose()
+  remote.avatar = next
+  if (parent) syncRemoteScene(remote)
+}
+
+applyHeroAvatar(panels.joinScreen.getAvatar())
+
+function setLocalEmote(emote, broadcast = true) {
+  const next = emote || null
+  if (localEmote === next) return
+  localEmote = next
+  localEmoteUntil = next && TIMED_EMOTES.has(next) ? performance.now() + 2400 : 0
+  chat.setActiveEmote(next)
+  if (broadcast && joinedOnline) {
+    network.sendEmote(next, null)
+  }
+}
+
+function triggerEmoteOrReaction(emote, reaction) {
+  if (reaction) {
+    chat.showReaction(network.getSelfId() || 'local', reaction)
+    if (joinedOnline) network.sendEmote(null, reaction)
+    return
+  }
+  if (!emote) return
+  if (localEmote === emote) setLocalEmote(null, true)
+  else setLocalEmote(emote, true)
+}
+
+function pickRemoteColor(id) {
+  const s = String(id ?? '')
+  let hash = 0
+  for (let i = 0; i < s.length; i++) hash = (hash * 31 + s.charCodeAt(i)) >>> 0
+  return REMOTE_COLORS[hash % REMOTE_COLORS.length]
+}
+
+function getLocalState() {
+  return {
+    x: player.x,
+    y: player.y,
+    z: player.z,
+    rotY: hero.root.rotation.y,
+    speed: currentSpeed,
+    air,
+    swimming: !sea.active && player.y < 0,
+    room,
+    boatId: sea.active && sea.boatId >= 0 ? sea.boatId : null,
+    seat: sea.active ? sea.seat : -1,
+  }
+}
+
+function syncRemoteScene(remote) {
+  const sameRoom = remote.room === room
+  if (sameRoom) {
+    if (remote.avatar.root.parent !== area.scene) area.scene.add(remote.avatar.root)
+    if (remote.avatar.shadow.parent !== area.scene) area.scene.add(remote.avatar.shadow)
+    remote.avatar.root.visible = true
+    remote.avatar.shadow.visible = remote.pos.y >= 0
+  } else {
+    remote.avatar.root.removeFromParent()
+    remote.avatar.shadow.removeFromParent()
+  }
+}
+
+function syncAllRemotesScene() {
+  for (const remote of remotePlayers.values()) {
+    syncRemoteScene(remote)
+  }
+}
+
+function addOrUpdateRemote(p) {
+  if (!p || p.id == null || p.id === network.getSelfId()) return
+  const x = typeof p.x === 'number' && Number.isFinite(p.x) ? p.x : 0
+  const y = typeof p.y === 'number' && Number.isFinite(p.y) ? p.y : 0
+  const z = typeof p.z === 'number' && Number.isFinite(p.z) ? p.z : 0
+  const rotY = typeof p.rotY === 'number' && Number.isFinite(p.rotY) ? p.rotY : 0
+  const speed = typeof p.speed === 'number' && Number.isFinite(p.speed) ? p.speed : 0
+  const remoteAir = Boolean(p.air)
+  const swimming = Boolean(p.swimming)
+  const remoteRoom = Number.isInteger(p.room) ? p.room : -1
+  const remoteBoatId = Number.isInteger(p.boatId) ? p.boatId : p.boatId === null ? null : undefined
+  const remoteSeat = Number.isInteger(p.seat) ? p.seat : undefined
+
+  const existing = remotePlayers.get(p.id)
+  if (!existing) {
+    const avatarData = p.avatar && typeof p.avatar === 'object' ? { ...p.avatar } : null
+    const avatar = traveler(avatarData ? { avatar: avatarData } : { color: pickRemoteColor(p.id) })
+    const pos = V(x, y, z)
+    const targetPos = V(x, y, z)
+    avatar.root.position.copy(pos)
+    avatar.root.rotation.y = rotY
+    avatar.shadow.position.set(pos.x, pos.y + 0.045, pos.z)
+    const voiceState = p.voice
+      ? {
+          muted: Boolean(p.voice.muted),
+          speaking: Boolean(p.voice.speaking),
+          voiceReady: Boolean(p.voice.voiceReady),
+        }
+      : { muted: true, speaking: false, voiceReady: false }
+    const remote = {
+      id: p.id,
+      name: p.name || 'Traveler',
+      avatar,
+      avatarData,
+      avatarKey: avatarKey(avatarData),
+      pos,
+      targetPos,
+      rotY,
+      targetRotY: rotY,
+      speed,
+      air: remoteAir,
+      swimming,
+      room: remoteRoom,
+      boatId: remoteBoatId ?? null,
+      seat: remoteSeat ?? -1,
+      emote: p.emote ?? null,
+      emoteUntil: p.emote && TIMED_EMOTES.has(p.emote) ? performance.now() + 2600 : 0,
+      voice: voiceState,
+    }
+    remotePlayers.set(p.id, remote)
+    syncRemoteScene(remote)
+    return
+  }
+
+  if (p.name) existing.name = p.name
+  if (p.avatar) replaceRemoteAvatar(existing, p.avatar)
+  if (p.voice) {
+    existing.voice = {
+      muted: Boolean(p.voice.muted),
+      speaking: Boolean(p.voice.speaking),
+      voiceReady: Boolean(p.voice.voiceReady),
+    }
+  }
+  if (remoteBoatId !== undefined) existing.boatId = remoteBoatId
+  if (remoteSeat !== undefined) existing.seat = remoteSeat
+  existing.targetPos.set(x, y, z)
+  existing.targetRotY = rotY
+  existing.speed = speed
+  existing.air = remoteAir
+  existing.swimming = swimming
+  if (speed > 0.25 || remoteAir || swimming) {
+    existing.emote = null
+    existing.emoteUntil = 0
+  }
+  if (existing.room !== remoteRoom) {
+    existing.room = remoteRoom
+    existing.pos.copy(existing.targetPos)
+    existing.rotY = existing.targetRotY
+    existing.avatar.root.position.copy(existing.pos)
+    existing.avatar.root.rotation.y = existing.rotY
+    existing.avatar.shadow.position.set(existing.pos.x, existing.pos.y + 0.045, existing.pos.z)
+    syncRemoteScene(existing)
+  }
+}
+
+function removeRemote(id) {
+  const remote = remotePlayers.get(id)
+  if (!remote) return
+  remote.avatar.dispose()
+  remotePlayers.delete(id)
+}
+
+function refreshOnlinePlayers() {
+  const selfId = network.getSelfId()
+  if (!selfId || !joinedOnline) {
+    chat.setOnlinePlayers([], null)
+    return
+  }
+  const vs = voice.getState()
+  const list = [
+    {
+      id: selfId,
+      name: localName || 'Traveler',
+      x: player.x,
+      y: player.y,
+      z: player.z,
+      room,
+      boatId: sea.active && sea.boatId >= 0 ? sea.boatId : null,
+      voice: { muted: vs.muted, speaking: vs.speaking, voiceReady: vs.enabled },
+    },
+  ]
+  for (const r of remotePlayers.values()) {
+    list.push({
+      id: r.id,
+      name: r.name,
+      x: r.pos.x,
+      y: r.pos.y,
+      z: r.pos.z,
+      room: r.room,
+      boatId: r.boatId,
+      voice: r.voice,
+    })
+  }
+  chat.setOnlinePlayers(list, selfId)
+}
+
+const eventBeacon = new T.Group()
+const eventPillarMat = new T.MeshBasicMaterial({
+  color: 0xffdf88,
+  transparent: true,
+  opacity: 0.22,
+  blending: T.AdditiveBlending,
+  depthWrite: false,
+  side: T.DoubleSide,
+})
+const eventPillar = new T.Mesh(new T.CylinderGeometry(0.45, 1.8, 36, 24, 1, true), eventPillarMat)
+eventPillar.position.y = 18
+const eventRingMat = new T.MeshBasicMaterial({
+  color: 0xffe28a,
+  transparent: true,
+  opacity: 0.42,
+  blending: T.AdditiveBlending,
+  depthWrite: false,
+  side: T.DoubleSide,
+})
+const eventRing = new T.Mesh(new T.RingGeometry(11.3, 12, 64), eventRingMat)
+eventRing.rotation.x = -pi / 2
+eventRing.position.y = 0.12
+const eventCoreMat = new T.MeshBasicMaterial({
+  color: 0xfff3b8,
+  transparent: true,
+  opacity: 0.85,
+  blending: T.AdditiveBlending,
+  depthWrite: false,
+})
+const eventCore = new T.Mesh(new T.OctahedronGeometry(0.65, 0), eventCoreMat)
+eventCore.position.y = 3.2
+eventBeacon.add(eventPillar, eventRing, eventCore)
+eventBeacon.visible = false
+outside.scene.add(eventBeacon)
+
+function applyBoatState(boat) {
+  if (!boat || !Number.isInteger(boat.id)) return
+  boatStates.set(boat.id, boat)
+  const selfId = network.getSelfId()
+  if (selfId) {
+    if (boat.driverId === selfId) {
+      if (sea.active && sea.boatId === boat.id && sea.role !== 'driver') {
+        sea.setRole('driver', -1)
+        notify('You took the helm!')
+        chat.addSystem('You took the helm of the boat!')
+        network.sendMove(getLocalState())
+      }
+    }
+    const driverRemote = boat.driverId && boat.driverId !== selfId ? remotePlayers.get(boat.driverId) : null
+    if (driverRemote) {
+      driverRemote.boatId = boat.id
+      driverRemote.seat = -1
+    }
+    if (Array.isArray(boat.passengers)) {
+      boat.passengers.forEach((pid, idx) => {
+        if (pid === selfId) return
+        const r = remotePlayers.get(pid)
+        if (r) {
+          r.boatId = boat.id
+          r.seat = idx
+        }
+      })
+    }
+    for (const r of remotePlayers.values()) {
+      if (r.boatId === boat.id && r.id !== boat.driverId && !boat.passengers?.includes(r.id)) {
+        r.boatId = null
+        r.seat = -1
+      }
+    }
+  }
+  if (!sea.active || sea.boatId !== boat.id || sea.role !== 'driver') {
+    sea.applyRemoteBoat(boat.id, boat)
+  }
+}
+
+function applyWorldFestival(data, isInitial = false) {
+  const prevCount = sharedLanterns.length
+  sharedLanterns = Array.isArray(data?.sharedLanterns) ? [...data.sharedLanterns] : []
+  chat.setFestivalProgress(sharedLanterns, data?.total ?? 7)
+  if (!isInitial && data?.lastLitBy && sharedLanterns.length > prevCount) {
+    notify(`${data.lastLitBy} lit a spirit lantern (${sharedLanterns.length}/${data.total ?? 7})`)
+    chat.addSystem(`${data.lastLitBy} lit a spirit lantern (${sharedLanterns.length}/${data.total ?? 7}).`)
+  }
+}
+
+function applyWorldEvent(ev, isInitial = false) {
+  const prevActive = Boolean(currentWorldEvent?.active)
+  const prevCompleted = Boolean(currentWorldEvent?.completed)
+  const next = ev && ev.active ? { ...ev } : null
+  if (next && !prevActive && !isInitial) {
+    notify(`Gathering started: ${next.name}`)
+    chat.addSystem(`Gathering started: ${next.name} (${next.startedBy || 'A traveler'}).`)
+  }
+  if (next?.completed && !prevCompleted && !isInitial) {
+    music.chime()
+    notify(`${next.name} — Gathering complete!`)
+    chat.addSystem(`✦ ${next.name} — Gathering complete!`)
+  }
+  currentWorldEvent = next
+  if (currentWorldEvent) {
+    const gy = ground(currentWorldEvent.x, currentWorldEvent.z)
+    eventBeacon.position.set(currentWorldEvent.x, gy, currentWorldEvent.z)
+    eventBeacon.visible = true
+  } else {
+    eventBeacon.visible = false
+  }
+  const dist =
+    currentWorldEvent && room < 0 ? hypot(player.x - currentWorldEvent.x, player.z - currentWorldEvent.z) : null
+  chat.setWorldEvent(currentWorldEvent, dist)
+}
+
+function maybeJoinNearFriend(selfId, players) {
+  if (!meetTargetId || meetConsumed) return
+  meetConsumed = true
+  const friend = (players || []).find((p) => p && String(p.id) === String(meetTargetId) && p.id !== selfId)
+  if (!friend) {
+    chat.addSystem('Invited friend is no longer in the valley.')
+    return
+  }
+  const angle = typeof friend.rotY === 'number' && Number.isFinite(friend.rotY) ? friend.rotY : 0
+  const fx = typeof friend.x === 'number' && Number.isFinite(friend.x) ? friend.x : home.x
+  const fz = typeof friend.z === 'number' && Number.isFinite(friend.z) ? friend.z : home.z
+  const targetRoom = Number.isInteger(friend.room) && friend.room >= 0 && friend.room < doors.length ? friend.room : -1
+  let tx = fx + Math.cos(angle) * 2.5
+  let tz = fz + Math.sin(angle) * 2.5
+  if (targetRoom >= 0) {
+    tx = clamp(tx, -6.8, 6.8)
+    tz = clamp(tz, -7.8, 7.8)
+  }
+  teleport(targetRoom, { x: tx, z: tz }, angle)
+  notify(`Joined near ${friend.name || 'your friend'}!`)
+  chat.addSystem(`Joined near ${friend.name || 'your friend'}!`)
+}
+
+function applyProfile(profile, reconnected = false) {
+  if (!profile || typeof profile !== 'object') return
+  let changed = false
+  if (Array.isArray(profile.found)) {
+    for (const idx of profile.found) {
+      if (Number.isInteger(idx) && idx >= 0 && idx < spirits.length && !progress.found.includes(idx)) {
+        progress.found.push(idx)
+        changed = true
+      }
+    }
+  }
+  if (Array.isArray(profile.visited)) {
+    for (const place of profile.visited) {
+      if (typeof place === 'string' && place && !progress.visited.includes(place)) {
+        progress.visited.push(place)
+        changed = true
+      }
+    }
+  }
+  if (profile.avatar) {
+    applyHeroAvatar(profile.avatar)
+    try {
+      localStorage.setItem('lanterns-avatar-v1', JSON.stringify(profile.avatar))
+    } catch {}
+  }
+  if (changed) save()
+  if (profile.returning && !reconnected) {
+    const msg = `Welcome back, ${profile.name || localName}! (${progress.found.length} / ${spirits.length} lanterns)`
+    notify(msg)
+    chat.addSystem(msg)
+  }
+}
+
+function applyWelcome({ id, players, boats, festival, worldEvent, profile, reconnected = false }) {
+  joinedOnline = true
+  const activeIds = new Set()
+  for (const p of players || []) {
+    if (!p || p.id == null) continue
+    if (p.id === id) {
+      if (p.name) localName = p.name
+      if (p.avatar) applyHeroAvatar(p.avatar)
+      continue
+    }
+    activeIds.add(p.id)
+    addOrUpdateRemote(p)
+  }
+  for (const existingId of Array.from(remotePlayers.keys())) {
+    if (!activeIds.has(existingId)) removeRemote(existingId)
+  }
+  if (Array.isArray(boats)) {
+    for (const b of boats) applyBoatState(b)
+  }
+  if (festival) applyWorldFestival(festival, true)
+  if (worldEvent !== undefined) applyWorldEvent(worldEvent, true)
+  if (profile) applyProfile(profile, reconnected)
+  if (!reconnected) {
+    maybeJoinNearFriend(id, players)
+  }
+  updateQuest()
+  refreshOnlinePlayers()
+  voice.syncPeers(id, remotePlayers)
+  if (reconnected) {
+    const vs = voice.getState()
+    if (vs.enabled) {
+      network.sendVoiceState({ muted: vs.muted, speaking: vs.speaking, voiceReady: true })
+    }
+    chat.addSystem('Reconnected to the valley.')
+  }
+}
+
+const voice = createVoice({
+  sendSignal: (to, signal) => network.sendVoiceSignal(to, signal),
+  onStateChange: (vs) => {
+    chat.setVoiceUi(vs)
+    if (joinedOnline) {
+      network.sendVoiceState({
+        muted: vs.muted,
+        speaking: vs.speaking,
+        voiceReady: vs.enabled,
+      })
+      chat.setPlayerVoice(network.getSelfId(), {
+        muted: vs.muted,
+        speaking: vs.speaking,
+        voiceReady: vs.enabled,
+      })
+    }
+  },
+})
+
+const chat = createChat({
+  onSend: async (channel, text) => {
+    const res = await network.sendChat(channel, text)
+    if (!res?.ok) {
+      chat.addSystem(res?.error || 'Could not send message.')
+    }
+  },
+  onFocusChange: (focused) => {
+    if (focused) stop()
+  },
+  onEmote: (emote, reaction) => {
+    triggerEmoteOrReaction(emote, reaction)
+  },
+  onVoiceToggle: async () => {
+    const vs = voice.getState()
+    if (!vs.enabled) {
+      const ok = await voice.enable()
+      if (ok) {
+        voice.syncPeers(network.getSelfId(), remotePlayers)
+      } else {
+        const err = voice.getState().error
+        if (err) chat.addSystem(err)
+      }
+      return
+    }
+    if (vs.ptt) {
+      voice.disable()
+      voice.syncPeers(network.getSelfId(), remotePlayers)
+      return
+    }
+    if (!vs.muted) {
+      voice.setMuted(true)
+    } else {
+      voice.setMuted(false)
+      voice.disable()
+      voice.syncPeers(network.getSelfId(), remotePlayers)
+    }
+  },
+  onPttToggle: () => {
+    const vs = voice.getState()
+    voice.setPushToTalk(!vs.ptt)
+  },
+  onInvite: () => {
+    const selfId = network.getSelfId()
+    if (!selfId) return
+    const url = new URL(window.location.href)
+    url.searchParams.set('meet', selfId)
+    const link = url.toString()
+    navigator.clipboard?.writeText(link).catch(() => {})
+    notify('Invite link copied!')
+    chat.addSystem(`Invite link copied: ${link}`)
+  },
+  onMutePlayer: () => {
+    voice.updateProximity(player, room, remotePlayers, (id) => chat.isVoiceMuted(id))
+  },
+  onBlockPlayer: () => {
+    voice.updateProximity(player, room, remotePlayers, (id) => chat.isVoiceMuted(id))
+  },
+  onReportPlayer: async (targetId, reason) => {
+    const res = await network.reportPlayer(targetId, reason)
+    if (res?.ok) {
+      chat.addSystem('Report submitted. Thank you.')
+    } else {
+      chat.addSystem(res?.error || 'Could not submit report.')
+    }
+  },
+  onStartEvent: async () => {
+    const res = await network.startWorldEvent()
+    if (!res?.ok) {
+      chat.addSystem(res?.error || 'Could not start gathering event.')
+    } else if (res.event) {
+      applyWorldEvent(res.event, false)
+    }
+  },
+})
+
+const network = createNetwork({
+  onStatus: (status) => {
+    chat.setConnectionStatus(status)
+    panels.joinScreen.setStatus(status)
+  },
+  onWelcome: applyWelcome,
+  onPlayerJoin: (p) => {
+    if (!p || p.id == null || p.id === network.getSelfId()) return
+    const isNew = !remotePlayers.has(p.id)
+    addOrUpdateRemote(p)
+    refreshOnlinePlayers()
+    voice.syncPeers(network.getSelfId(), remotePlayers)
+    if (isNew) {
+      chat.addSystem(`${p.name || 'A traveler'} entered the valley.`)
+    }
+  },
+  onPlayerMove: (state) => {
+    if (!state || state.id == null || state.id === network.getSelfId()) return
+    const prev = remotePlayers.get(state.id)
+    const prevRoom = prev?.room
+    const prevBoat = prev?.boatId
+    addOrUpdateRemote(state)
+    const cur = remotePlayers.get(state.id)
+    if (prevRoom !== cur?.room || prevBoat !== cur?.boatId) {
+      refreshOnlinePlayers()
+    }
+  },
+  onPlayerLeave: (info) => {
+    if (!info || info.id == null || info.id === network.getSelfId()) return
+    const existing = remotePlayers.get(info.id)
+    const name = info.name || existing?.name || 'A traveler'
+    removeRemote(info.id)
+    refreshOnlinePlayers()
+    voice.syncPeers(network.getSelfId(), remotePlayers)
+    chat.addSystem(`${name} left the valley.`)
+  },
+  onPlayerAvatar: (data) => {
+    if (!data || data.id == null) return
+    if (data.id === network.getSelfId()) {
+      applyHeroAvatar(data.avatar)
+      return
+    }
+    const remote = remotePlayers.get(data.id)
+    if (remote && data.avatar) replaceRemoteAvatar(remote, data.avatar)
+  },
+  onPlayerEmote: (data) => {
+    if (!data || data.id == null) return
+    if (data.reaction) {
+      chat.showReaction(data.id, data.reaction)
+    }
+    if (data.id === network.getSelfId()) return
+    const remote = remotePlayers.get(data.id)
+    if (!remote) return
+    if (data.emote !== null || data.reaction == null) {
+      remote.emote = data.emote ?? null
+      remote.emoteUntil = remote.emote && TIMED_EMOTES.has(remote.emote) ? performance.now() + 2600 : 0
+    }
+  },
+  onVoiceState: (data) => {
+    if (!data || data.id == null || data.id === network.getSelfId()) return
+    const nextVoice = {
+      muted: Boolean(data.muted),
+      speaking: Boolean(data.speaking),
+      voiceReady: Boolean(data.voiceReady),
+    }
+    const remote = remotePlayers.get(data.id)
+    if (remote) remote.voice = nextVoice
+    chat.setPlayerVoice(data.id, nextVoice)
+    voice.syncPeers(network.getSelfId(), remotePlayers)
+  },
+  onVoiceSignal: (data) => {
+    if (!data || !data.from || !data.signal) return
+    voice.handleSignal(data.from, data.signal)
+  },
+  onBoatState: (boat) => {
+    applyBoatState(boat)
+    refreshOnlinePlayers()
+  },
+  onBoatMoved: (data) => {
+    if (!data || !Number.isInteger(data.boatId)) return
+    const existing = boatStates.get(data.boatId)
+    if (existing) {
+      existing.x = data.x
+      existing.z = data.z
+      existing.rotY = data.rotY
+    }
+    sea.applyRemoteBoat(data.boatId, data)
+  },
+  onWorldFestival: (data) => applyWorldFestival(data, false),
+  onWorldEvent: (ev) => applyWorldEvent(ev, false),
+  onChat: (msg) => {
+    if (!msg) return
+    chat.addMessage({
+      ...msg,
+      isSelf: msg.id != null && msg.id === network.getSelfId(),
+    })
+  },
+})
+
+chat.setConnectionStatus(network.getStatus())
+panels.joinScreen.setStatus(network.getStatus())
+chat.setVoiceUi(voice.getState())
+chat.setFestivalProgress([], 7)
+chat.setWorldEvent(null)
+chat.setOnlinePlayers([], null)
+window.__lanterns = {
+  voice,
+  remotePlayers,
+  boatStates,
+  sea,
+  progress,
+  getSharedLanterns: () => [...sharedLanterns],
+  getWorldEvent: () => currentWorldEvent,
+  getLocalState,
+  teleport,
+  collect,
+}
+
+const frozen = () => !$('panel').hidden || panels.joinScreen.isOpen() || chat.isFocused()
+
+function openJoinPrompt() {
+  if (window.location?.protocol === 'file:') {
+    panels.joinScreen.close()
+    return
+  }
+  panels.joinScreen.open({
+    onJoin: async (name, avatar) => {
+      const chosenAvatar = avatar ?? null
+      if (chosenAvatar) applyHeroAvatar(chosenAvatar)
+      panels.joinScreen.setBusy(true)
+      panels.joinScreen.setError('')
+      const res = await network.join(name, getLocalState, chosenAvatar, {
+        found: progress.found,
+        visited: progress.visited,
+      })
+      panels.joinScreen.setBusy(false)
+      if (!res.ok) {
+        panels.joinScreen.setError(res.error || 'Could not join the valley.')
+        return
+      }
+      localName = name
+      try {
+        localStorage.setItem('lanterns-username-v1', name)
+      } catch {}
+      applyWelcome({
+        id: res.id,
+        players: res.players,
+        boats: res.boats,
+        festival: res.festival,
+        worldEvent: res.worldEvent,
+        profile: res.profile,
+        reconnected: false,
+      })
+      panels.joinScreen.close()
+      if (!res.profile?.returning) {
+        chat.addSystem(`Welcome to Crescent Isles, ${name}.`)
+      }
+    },
+    onSolo: () => {
+      joinedOnline = false
+      applyHeroAvatar(panels.joinScreen.getAvatar())
+      panels.joinScreen.close()
+      chat.addSystem('Exploring solo.')
+    },
+  })
+}
+function collect(i) {
+  if (progress.found.includes(i)) return
+  progress.found.push(i)
+  if (i === tracked) tracked = null
+  save()
+  music.chime()
+  if (joinedOnline) {
+    network.sendLanternLit(i)
+    network.syncProgress({ found: progress.found, visited: progress.visited })
+    if (!sharedLanterns.includes(i)) {
+      sharedLanterns = [...sharedLanterns, i]
+      chat.setFestivalProgress(sharedLanterns, 7)
+    }
+  }
+  if (progress.found.length === spirits.length) panels.paused(true)
+  else notify(spirits[i].name + '  ·  Spirit lantern collected')
+}
+function interact() {
+  if (frozen() || !nearby) return
+  const action = nearby
+  nearby = null
+  $('use').hidden = true
+  action.run()
+}
+$('use').onclick = interact
+function distance(target) {
+  return hypot(player.x - target.x, player.z - target.z)
+}
+function updateQuest() {
+  const name = room < 0 ? region(player.x, player.z) : doors[room].room
+  if (room < 0 && !progress.visited.includes(name)) {
+    progress.visited.push(name)
+    save()
+    notify(name + ' discovered')
+    if (joinedOnline) {
+      network.syncProgress({ found: progress.found, visited: progress.visited })
+    }
+  }
+  if ($('region').textContent !== name) {
+    $('region').textContent = name
+    if (joinedOnline) refreshOnlinePlayers()
+  }
+  const weather =
+    room >= 0
+      ? 'Indoors'
+      : onMountain(player.x, player.z)
+        ? Math.round(player.y) + ' m elevation'
+        : winter(player.x, player.z) > 0.55
+          ? 'Snowfall'
+          : 'Twilight'
+  if ($('weather').textContent !== weather) $('weather').textContent = weather
+  const next = tracked ?? spirits.findIndex((_, i) => !progress.found.includes(i))
+  const target = spirits[next]
+  const count = progress.found.length + ' / ' + spirits.length
+  if ($('count').textContent !== count) $('count').textContent = count
+  const objective =
+    room >= 0 && !area.light
+      ? 'Explore or return outside'
+      : !target
+        ? 'All spirits reunited'
+        : room >= 0 || next === 0
+          ? 'Collect spirit lanterns'
+          : 'Find ' + target.name
+  if ($('goal').textContent !== objective) $('goal').textContent = objective
+  let action = null
+  if (room < 0) {
+    compass(target)
+    const boat = outside.boats.find((b) => distance(b.position) < 5.18)
+    if (sea.active)
+      action = {
+        label: 'Disembark',
+        run: async () => {
+          const bid = sea.boatId
+          sea.disembark()
+          resetCamera(yaw, 0.2)
+          if (joinedOnline && bid >= 0) {
+            await network.disembarkBoat(bid)
+            network.sendMove(getLocalState())
+            refreshOnlinePlayers()
+          }
+        },
+      }
+    else if (boat && !air) {
+      const bid = sea.getBoatIndex(boat)
+      const bState = boatStates.get(bid)
+      const selfId = network.getSelfId()
+      const hasDriver = Boolean(bState?.driverId && bState.driverId !== selfId)
+      const isFull = hasDriver && Array.isArray(bState?.passengers) && bState.passengers.length >= 3
+      action = {
+        label: isFull ? 'Boat full' : hasDriver ? 'Join boat (passenger)' : 'Sail boat',
+        run: async () => {
+          if (isFull) {
+            notify('This boat is full.')
+            return
+          }
+          if (!joinedOnline) {
+            sea.board(boat, 'driver', -1)
+            resetCamera(-boat.rotation.y, 0.29)
+            return
+          }
+          if (boatActionPending) return
+          boatActionPending = true
+          try {
+            const res = await network.boardBoat(bid, boat.position.x, boat.position.z, boat.rotation.y)
+            if (!res?.ok) {
+              notify(res?.error || 'Could not board boat.')
+              return
+            }
+            if (res.boat) applyBoatState(res.boat)
+            sea.board(boat, res.role || 'driver', res.seat ?? -1)
+            resetCamera(-boat.rotation.y, 0.29)
+            network.sendMove(getLocalState())
+            refreshOnlinePlayers()
+          } finally {
+            boatActionPending = false
+          }
+        },
+      }
+    } else if (!air && atPeak(player.x, player.z)) {
+      action = {
+        label: panorama ? 'Return to trail' : 'Take in the view',
+        run: () => viewFromSummit(!panorama),
+      }
+    }
+    doors.forEach((d, i) => {
+      if (distance(d) < 3.35) action = { label: 'Enter ' + d.name, run: () => teleport(i, { x: 0, z: 3.48 }) }
+    })
+    spiritsInWorld.forEach((show, i) => {
+      if (!show) return
+      const visible = !progress.found.includes(i)
+      show(elapsed, visible)
+      if (visible && distance(spirits[i]) < 2.45)
+        action = { label: 'Collect spirit lantern', run: () => collect(i) }
+    })
+  } else {
+    const i = spirits.findIndex((l) => l.room === room)
+    const visible = i >= 0 && !progress.found.includes(i)
+    area.light?.(elapsed, visible)
+    const exit = { x: 0, z: 7.93 }
+    compass(visible ? insideLight : exit)
+    if (visible && distance(insideLight) < 2.32)
+      action = { label: 'Collect spirit lantern', run: () => collect(i) }
+    if (distance(exit) < 2.36)
+      action = {
+        label: 'Leave ' + doors[room].room,
+        run: () => {
+          const door = doors[room]
+          teleport(-1, { x: door.x, z: door.z + 3.45 }, pi)
+        },
+      }
+  }
+  if (action?.label !== nearby?.label) {
+    $('use').hidden = !action
+    if (action) $('use').innerHTML = '<kbd>E</kbd>' + action.label
+  }
+  nearby = action
+}
+
+function jump() {
+  if (air || frozen() || sea.active || panorama) return
+  velocity = 6.7
+  air = true
+}
+function releaseStick() {
+  previousInput = null
+  stick.x = stick.y = 0
+  $('stick').firstElementChild.style.transform = ''
+}
+function stop() {
+  held.clear()
+  drag.id = null
+  releaseStick()
+  voice.setPttHeld(false)
+}
+window.addEventListener('blur', stop)
+window.addEventListener('keydown', (e) => {
+  if (e.repeat || e.altKey || e.ctrlKey || e.metaKey) return
+  const tag = document.activeElement?.tagName
+  if (tag === 'INPUT' || tag === 'TEXTAREA') return
+  if (panels.joinScreen.isOpen()) return
+  if (e.code === 'Escape' || e.code === 'KeyM') {
+    if (!$('panel').hidden) panels.close()
+    else if (e.code === 'KeyM') panels.map()
+    else if (panorama) viewFromSummit(false)
+    else panels.paused()
+    return
+  }
+  if (e.code === 'KeyF') music.toggle()
+  if (frozen()) return
+  if (e.code === 'KeyT' || e.code === 'Enter') {
+    e.preventDefault()
+    stop()
+    chat.openInput()
+    return
+  }
+  if (EMOTE_KEYS[e.code]) {
+    triggerEmoteOrReaction(EMOTE_KEYS[e.code], null)
+    return
+  }
+  if (e.code === 'KeyV') {
+    const vs = voice.getState()
+    if (vs.enabled && vs.ptt) voice.setPttHeld(true)
+    return
+  }
+  if (e.code === 'KeyE') interact()
+  held.add(e.code)
+  if (e.code === 'Space') {
+    e.preventDefault()
+    jump()
+  }
+})
+window.addEventListener('keyup', (e) => {
+  held.delete(e.code)
+  if (e.code === 'KeyV') voice.setPttHeld(false)
+})
+function turnCamera(horizontal, vertical) {
+  yaw += horizontal
+  movementBasis += horizontal
+  pitch = clamp(pitch + vertical, -0.54, 1.18)
+  following = false
+  manualUntil = elapsed + 1.15
+}
+canvas.addEventListener('pointerdown', (e) => {
+  if (frozen()) return
+  canvas.setPointerCapture(e.pointerId)
+  Object.assign(drag, { id: e.pointerId, x: e.clientX, y: e.clientY })
+})
+canvas.addEventListener('pointermove', (e) => {
+  if (e.pointerId !== drag.id) return
+  turnCamera((e.clientX - drag.x) * 0.005, (e.clientY - drag.y) * 0.004)
+  drag.x = e.clientX
+  drag.y = e.clientY
+})
+canvas.addEventListener('lostpointercapture', () => (drag.id = null))
+canvas.addEventListener(
+  'wheel',
+  (e) => {
+    if (frozen() || e.ctrlKey) return
+    e.preventDefault()
+    const unit = e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? innerHeight : 1
+    const horizontal = e.deltaX || (e.shiftKey ? e.deltaY : 0)
+    if (abs(horizontal) >= abs(e.deltaY)) turnCamera(horizontal * unit * 0.004, 0)
+    else zoom = clamp(zoom + e.deltaY * unit * 0.004, 2.6, 10)
+  },
+  { passive: false },
+)
+$('jump').onclick = jump
+function joystick(e) {
+  if (!$('stick').hasPointerCapture(e.pointerId)) return
+  const rect = $('stick').getBoundingClientRect()
+  const x = e.clientX - rect.x - rect.width / 2,
+    y = e.clientY - rect.y - rect.height / 2
+  const length = max(38, hypot(x, y))
+  stick.x = x / length
+  stick.y = y / length
+  $('stick').firstElementChild.style.transform = 'translate(' + stick.x * 36 + 'px,' + stick.y * 36 + 'px)'
+}
+$('stick').onpointerdown = (e) => {
+  if (frozen()) return
+  $('stick').setPointerCapture(e.pointerId)
+  joystick(e)
+}
+$('stick').onpointermove = joystick
+$('stick').onlostpointercapture = releaseStick
+
+function press(code) {
+  return held.has(code) ? 1 : 0
+}
+function angleDifference(to, from) {
+  return Math.atan2(sin(to - from), cos(to - from))
+}
+function move(dt) {
+  const inputFrozen = frozen()
+  const horizontal = inputFrozen ? 0 : press('ArrowRight') - press('ArrowLeft')
+  const vertical = inputFrozen ? 0 : press('ArrowDown') - press('ArrowUp')
+  if (horizontal || vertical) turnCamera(horizontal * dt * 2, vertical * dt * 1.35)
+  const side = inputFrozen ? 0 : press('KeyD') - press('KeyA') + stick.x
+  const forward = inputFrozen ? 0 : press('KeyW') - press('KeyS') - stick.y
+  const length = hypot(side, forward)
+  const moving = !inputFrozen && length > 0.1
+  if (panorama) {
+    if (!moving) {
+      currentSpeed = 0
+      return
+    }
+    viewFromSummit(false)
+  }
+  const running = held.has('ShiftLeft') || held.has('ShiftRight') || hypot(stick.x, stick.y) > 0.86
+  const maxSpeed = sea.active ? 12 : player.y < 0 ? 4 : running ? 9.6 : 4.85
+  const speed = moving ? maxSpeed * min(1, length) : 0
+  currentSpeed = sea.active ? 0 : speed
+  if ((moving || air || sea.active) && localEmote) {
+    setLocalEmote(null, true)
+  }
+  if (moving) {
+    // Keep a held direction steady in world space as the camera catches up.
+    // Recomputing it from the following camera every frame would steer in circles.
+    const input = Math.atan2(side, forward)
+    const keyboardTurn = !stick.x && !stick.y && input !== previousInput
+    if (previousInput === null || keyboardTurn) movementBasis = yaw
+    previousInput = input
+    const heading = movementBasis + input
+    const dx = sin(heading)
+    const dz = -cos(heading)
+    hero.root.rotation.y += angleDifference(-heading, hero.root.rotation.y) * (1 - Math.exp(-dt * 16))
+    if (sea.active) sea.sail(dx * speed * dt, dz * speed * dt, dt)
+    else walk(dx * speed * dt, dz * speed * dt)
+    following = drag.id === null && elapsed >= manualUntil
+  } else previousInput = null
+  if (following && drag.id === null) {
+    const turn = angleDifference(-hero.root.rotation.y, yaw)
+    yaw += clamp(turn * (1 - Math.exp(-dt * 4.6)), -3.4 * dt, 3.4 * dt)
+    let elevation = sea.active ? 0.29 : room < 0 ? 0.21 : 0.16
+    const mountain = room < 0 && onMountain(player.x, player.z)
+    if (mountain) {
+      const { x, z } = player
+      const dx = 4 * sin(yaw),
+        dz = -4 * cos(yaw)
+      const slope = (terrainHeight(x + dx, z + dz) - terrainHeight(x - dx, z - dz)) / 8
+      elevation = atPeak(x, z) ? 0.44 : clamp(0.21 - Math.atan(slope) * 0.84, -0.5, 1.12)
+    }
+    pitch = T.MathUtils.damp(pitch, elevation, mountain ? 5.2 : 2.1, dt)
+  }
+  if (sea.active) {
+    hero.shadow.visible = false
+    hero.update(elapsed, dt, 0, false, false)
+    return
+  }
+  const y = surface()
+  if (air || player.y - y > max(0.22, speed * dt * 2.4)) {
+    velocity -= 18 * dt
+    player.y += velocity * dt
+    air = player.y > y
+  }
+  if (!air) {
+    velocity = 0
+    player.y = y
+  }
+  hero.root.position.copy(player)
+  hero.shadow.visible = y >= 0
+  hero.shadow.position.set(player.x, y + 0.045, player.z)
+  const { x, z } = player
+  hero.shadow.quaternion.setFromUnitVectors(
+    V(0, 0, 1),
+    V(floor(x - 0.1, z) - floor(x + 0.1, z), 0.2, floor(x, z - 0.1) - floor(x, z + 0.1)).normalize(),
+  )
+  hero.update(elapsed, dt, speed, air, player.y < 0, localEmote)
+}
+function walk(dx, dz) {
+  const onRail = room < 0 && bridgeRails(player.x, player.z, player.y)
+  const limit = (x, z) =>
+    area === outside
+      ? inBounds(x, z) && (onRail || !bridgeRails(x, z, player.y))
+      : abs(x) < 7.3 && abs(z) < 8.3
+  const free = (x, z) => limit(x, z) && !blocked(area.walls, x, player.y, z)
+  const nextX = player.x + dx,
+    nextZ = player.z + dz
+  if (free(nextX, player.z)) player.x = nextX
+  if (free(player.x, nextZ)) player.z = nextZ
+}
+function surface() {
+  let y = floor(player.x, player.z)
+  for (const o of area.walls) {
+    if (o.h <= player.y + 0.01 && abs(o.x - player.x) < o.w + 0.33 && abs(o.z - player.z) < o.d + 0.33)
+      y = max(y, o.h)
+  }
+  return y
+}
+
+function cameraDistance() {
+  if (sea.active) return zoom + 6
+  return room < 0 ? zoom : min(zoom, 4.3)
+}
+function look(dt) {
+  if (panorama) {
+    hero.root.visible = hero.shadow.visible = false
+    camera.position.set(summit.x, terrainHeight(summit.x, summit.z) + 4, summit.z - 11)
+    camera.rotation.set(-pitch, -yaw, 0, 'YXZ')
+    return
+  }
+  const damp = T.MathUtils.damp
+  focus.x = damp(focus.x, player.x, 17, dt)
+  focus.z = damp(focus.z, player.z, 17, dt)
+  focus.y = damp(focus.y, player.y, air ? 5 : 10, dt)
+  const dir = V(-sin(yaw) * cos(pitch), sin(pitch), cos(yaw) * cos(pitch))
+  const target = focus.clone()
+  target.y += 1.58
+  const distance = cameraDistance()
+  let clearance = distance
+  for (let i = 0.24; i <= distance + 0.16; i += 0.16) {
+    const x = target.x + i * dir.x,
+      z = target.z + i * dir.z,
+      y = target.y + i * (dir.y + 0.12)
+    const outsideRoom = room >= 0 && (abs(x) > 6.96 || abs(z) > 7.84)
+    if (outsideRoom || y < floor(x, z) + 0.32 || blocked(area.walls, x, y, z, 0.55)) {
+      clearance = max(0.08, i - 0.2)
+      break
+    }
+  }
+  // Retract immediately in tight spaces, then ease back out once the path clears.
+  boomLength = min(clearance, damp(boomLength, clearance, 7, dt))
+  hero.root.visible = boomLength > 2.05
+  const lift = sea.active ? 2.74 : room >= 0 ? 0.38 : clamp(1.58 - pitch * 3, 0.6, 1.3)
+  target.y += clamp((boomLength - 2.4) * 0.258, 0, lift)
+  camera.position.copy(target).addScaledVector(dir, boomLength)
+  camera.position.y = max(camera.position.y, floor(camera.position.x, camera.position.z) + 0.35, 0.36)
+  camera.lookAt(target)
+}
+const ctx = $('compass').getContext('2d')
+function compass(target) {
+  ctx.setTransform(2, 0, 0, 2, 420, 65)
+  ctx.clearRect(-210, -32.5, 420, 76)
+  const grad = ctx.createLinearGradient(-210, 0, 210, 0)
+  for (const n of [0, 0.3, 0.5, 0.7, 1]) grad.addColorStop(n, n === 0 || n === 1 ? '#fff0' : '#fff1cfca')
+  ctx.fillStyle = grad
+  ctx.fillRect(-210, 1, 420, 1)
+  ctx.textAlign = 'center'
+  const rel = (a) => Math.atan2(sin(a - yaw), cos(a - yaw)) * 180
+  for (let i = 0; i < 48; i++) {
+    const x = rel((i * pi) / 24)
+    if (abs(x) > 210) continue
+    const major = i % 6 === 0
+    ctx.fillStyle = grad
+    ctx.fillRect(x, 0, 1, major ? 8 : 4)
+    if (major) {
+      ctx.fillStyle = '#fff6dd'
+      ctx.font = '600 15px Cinzel'
+      ctx.fillText(['N', 'NE', 'E', 'SE', 'S', 'SW', 'W', 'NW'][i / 6], x, -7)
+    }
+  }
+  ctx.fillStyle = '#fff4d3'
+  ctx.beginPath()
+  ctx.moveTo(-4, 11)
+  ctx.lineTo(4, 11)
+  ctx.lineTo(0, 6)
+  ctx.fill()
+  if (!target) return
+  const x = target.x - player.x,
+    z = target.z - player.z
+  const u = clamp(rel(Math.atan2(x, -z)), -183, 183)
+  ctx.save()
+  ctx.translate(u, 2)
+  ctx.rotate(pi / 4)
+  ctx.strokeStyle = '#ffe5a0'
+  ctx.lineWidth = 1.5
+  ctx.fillStyle = '#9d5519'
+  ctx.fillRect(-6, -6, 12, 12)
+  ctx.strokeRect(-6, -6, 12, 12)
+  ctx.fillStyle = '#ffe8a2'
+  ctx.fillRect(-3, -3, 6, 6)
+  ctx.restore()
+  ctx.fillStyle = '#ffedb4'
+  ctx.font = '600 14px Nunito'
+  ctx.fillText(Math.round(hypot(x, z)) + ' m', u, 27)
+}
+
+function updateRemotes(dt) {
+  const now = performance.now()
+  const posAlpha = 1 - Math.exp(-dt * 14)
+  for (const remote of remotePlayers.values()) {
+    if (remote.emoteUntil && now > remote.emoteUntil) {
+      remote.emote = null
+      remote.emoteUntil = 0
+    }
+    const sameRoom = remote.room === room
+    if (!sameRoom) {
+      remote.pos.copy(remote.targetPos)
+      remote.rotY = remote.targetRotY
+      if (remote.avatar.root.parent) remote.avatar.root.removeFromParent()
+      if (remote.avatar.shadow.parent) remote.avatar.shadow.removeFromParent()
+      continue
+    }
+    if (remote.avatar.root.parent !== area.scene) area.scene.add(remote.avatar.root)
+    if (remote.avatar.shadow.parent !== area.scene) area.scene.add(remote.avatar.shadow)
+
+    if (remote.boatId != null && remote.boatId >= 0 && outside.boats[remote.boatId]) {
+      const boat = outside.boats[remote.boatId]
+      const seatPos = sea.getSeatWorldPos(boat, remote.seat ?? -1)
+      remote.pos.set(seatPos.x, seatPos.y, seatPos.z)
+      remote.targetPos.copy(remote.pos)
+      remote.rotY += angleDifference(remote.targetRotY, remote.rotY) * posAlpha
+      remote.avatar.root.visible = true
+      remote.avatar.root.position.copy(remote.pos)
+      remote.avatar.root.rotation.y = remote.rotY
+      remote.avatar.shadow.visible = false
+      remote.avatar.update(elapsed, dt, 0, false, false, remote.emote)
+      continue
+    }
+
+    if (remote.pos.distanceTo(remote.targetPos) > 12) {
+      remote.pos.copy(remote.targetPos)
+    } else {
+      remote.pos.lerp(remote.targetPos, posAlpha)
+    }
+    remote.rotY += angleDifference(remote.targetRotY, remote.rotY) * posAlpha
+
+    remote.avatar.root.visible = true
+    remote.avatar.root.position.copy(remote.pos)
+    remote.avatar.root.rotation.y = remote.rotY
+    remote.avatar.shadow.position.set(remote.pos.x, remote.pos.y + 0.045, remote.pos.z)
+    remote.avatar.shadow.visible = remote.pos.y >= 0
+    remote.avatar.update(elapsed, dt, remote.speed, remote.air, remote.swimming, remote.emote)
+  }
+}
+
+function updateChatOverlays() {
+  const entities = []
+  const selfId = network.getSelfId()
+  const vs = voice.getState()
+  if (selfId && !panorama) {
+    entities.push({
+      id: selfId,
+      name: localName || 'Traveler',
+      x: player.x,
+      y: player.y,
+      z: player.z,
+      isSelf: true,
+      speaking: Boolean(vs.enabled && !vs.muted && vs.speaking),
+    })
+  } else if (!selfId && !panorama) {
+    entities.push({
+      id: 'local',
+      name: 'Traveler',
+      x: player.x,
+      y: player.y,
+      z: player.z,
+      isSelf: true,
+      speaking: false,
+    })
+  }
+  for (const remote of remotePlayers.values()) {
+    if (remote.room !== room) continue
+    entities.push({
+      id: remote.id,
+      name: remote.name,
+      x: remote.pos.x,
+      y: remote.pos.y,
+      z: remote.pos.z,
+      isSelf: false,
+      speaking: Boolean(remote.voice && !remote.voice.muted && remote.voice.speaking),
+    })
+  }
+  chat.updateOverlays(entities, camera, innerWidth, innerHeight)
+}
+
+function frame(now) {
+  requestAnimationFrame(frame)
+  const dt = min((now - last) / 1000, 0.05)
+  last = now
+  if (!$('panel').hidden) return
+  if (localEmote && localEmoteUntil && performance.now() > localEmoteUntil) {
+    setLocalEmote(null, true)
+  }
+  elapsed += dt
+  move(dt)
+  if (joinedOnline) {
+    network.sendMove(getLocalState())
+    if (sea.active && sea.role === 'driver' && sea.boatId >= 0 && sea.vessel) {
+      network.sendBoatMove(sea.boatId, sea.vessel.position.x, sea.vessel.position.z, sea.vessel.rotation.y)
+    }
+    voice.updateProximity(player, room, remotePlayers, (id) => chat.isVoiceMuted(id))
+    if (currentWorldEvent && now - lastEventRefresh > 200) {
+      lastEventRefresh = now
+      const dist = room < 0 ? hypot(player.x - currentWorldEvent.x, player.z - currentWorldEvent.z) : null
+      chat.setWorldEvent(currentWorldEvent, dist)
+    }
+    if (now - lastDrawerRefresh > 1500 && !$('playersDrawer').hidden) {
+      lastDrawerRefresh = now
+      refreshOnlinePlayers()
+    }
+  }
+  updateRemotes(dt)
+  look(dt)
+  if (room < 0) {
+    area.update(elapsed, player)
+    sea.update(elapsed, dt)
+    villagers(elapsed, player)
+    skyLanterns(elapsed, max(progress.found.length, sharedLanterns.length))
+    if (eventBeacon.visible) {
+      const done = Boolean(currentWorldEvent?.completed)
+      eventCore.rotation.y = elapsed * (done ? 2.2 : 1.1)
+      eventCore.position.y = 3.2 + 0.35 * sin(elapsed * 2.5)
+      eventPillarMat.color.setHex(done ? 0x76e3a8 : 0xffdf88)
+      eventRingMat.color.setHex(done ? 0x76e3a8 : 0xffe28a)
+      eventCoreMat.color.setHex(done ? 0xb4ffd6 : 0xfff3b8)
+      eventPillarMat.opacity = 0.16 + 0.08 * sin(elapsed * 2.8)
+      eventRingMat.opacity = 0.32 + 0.14 * sin(elapsed * 3.1)
+    }
+  } else {
+    let dancingCount = room === 3 && localEmote === 'dance' ? 1 : 0
+    if (room === 3) {
+      for (const r of remotePlayers.values()) {
+        if (r.room === 3 && r.emote === 'dance') dancingCount++
+      }
+    }
+    area.update(elapsed, dancingCount)
+  }
+  updateQuest()
+  music.update()
+  renderer.render(area.scene, camera)
+  updateChatOverlays()
+  if (!$('loading').hidden) {
+    $('loading').hidden = true
+    if (!joinPrompted) {
+      joinPrompted = true
+      openJoinPrompt()
+    }
+  }
+}
+requestAnimationFrame(frame)
