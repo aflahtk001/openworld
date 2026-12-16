@@ -42,3 +42,8 @@ create table if not exists lanterns_moderation_reports (
 alter table lanterns_profiles enable row level security;
 alter table lanterns_world_state enable row level security;
 alter table lanterns_moderation_reports enable row level security;
+
+grant all on table lanterns_profiles to service_role;
+grant all on table lanterns_world_state to service_role;
+grant all on table lanterns_moderation_reports to service_role;
+grant usage, select on sequence lanterns_moderation_reports_id_seq to service_role;
