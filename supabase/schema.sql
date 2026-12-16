@@ -1,7 +1,10 @@
 -- Optional Supabase schema for Veil of Lanterns permanent world persistence.
--- If SUPABASE_URL and SUPABASE_KEY are unset, server.js uses local atomic JSON persistence in DATA_DIR.
+-- Uses prefixed table names (`lanterns_*`) so it never collides with existing tables
+-- in a shared Supabase project.
+-- If SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY are unset, server.js uses local
+-- atomic JSON persistence in DATA_DIR.
 
-create table if not exists profiles (
+create table if not exists lanterns_profiles (
   key text primary key,
   name text not null,
   avatar jsonb not null default '{"coat":"indigo","scarf":"crimson","hat":"straw"}'::jsonb,
@@ -12,7 +15,7 @@ create table if not exists profiles (
   updated_at timestamptz not null default now()
 );
 
-create table if not exists world_state (
+create table if not exists lanterns_world_state (
   id text primary key,
   shared_lanterns jsonb not null default '[]'::jsonb,
   banned_names jsonb not null default '[]'::jsonb,
@@ -21,11 +24,11 @@ create table if not exists world_state (
   updated_at timestamptz not null default now()
 );
 
-insert into world_state (id)
+insert into lanterns_world_state (id)
 values ('main')
 on conflict (id) do nothing;
 
-create table if not exists moderation_reports (
+create table if not exists lanterns_moderation_reports (
   id bigserial primary key,
   target_id text not null,
   target_name text,
@@ -35,3 +38,7 @@ create table if not exists moderation_reports (
   ts bigint not null,
   created_at timestamptz not null default now()
 );
+
+alter table lanterns_profiles enable row level security;
+alter table lanterns_world_state enable row level security;
+alter table lanterns_moderation_reports enable row level security;

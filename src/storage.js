@@ -38,9 +38,13 @@ function normalizeAvatar(raw) {
 export function createStorage({
   dataDir = process.env.DATA_DIR || 'data',
   supabaseUrl = process.env.SUPABASE_URL || '',
-  supabaseKey = process.env.SUPABASE_KEY || '',
+  supabaseKey = process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.SUPABASE_KEY || '',
+  tablePrefix = process.env.SUPABASE_TABLE_PREFIX ?? 'lanterns_',
 } = {}) {
   const cleanUrl = supabaseUrl.replace(/\/+$/, '')
+  const profilesTable = `${tablePrefix}profiles`
+  const worldTable = `${tablePrefix}world_state`
+  const reportsTable = `${tablePrefix}moderation_reports`
   const filePath = path.resolve(dataDir, 'world-state.json')
   let mode = cleanUrl && supabaseKey ? 'supabase' : 'file'
 
@@ -128,9 +132,9 @@ export function createStorage({
 
   async function loadFromSupabase() {
     const [profilesRows, worldRows, reportRows] = await Promise.all([
-      supabaseRequest('profiles?select=key,name,avatar,found,visited,visits,last_seen'),
-      supabaseRequest('world_state?id=eq.main&select=shared_lanterns,banned_names,total_joins,events_completed'),
-      supabaseRequest('moderation_reports?select=id,target_id,target_name,reporter_name,reason,details,ts&order=id.desc&limit=200'),
+      supabaseRequest(`${profilesTable}?select=key,name,avatar,found,visited,visits,last_seen`),
+      supabaseRequest(`${worldTable}?id=eq.main&select=shared_lanterns,banned_names,total_joins,events_completed`),
+      supabaseRequest(`${reportsTable}?select=id,target_id,target_name,reporter_name,reason,details,ts&order=id.desc&limit=200`),
     ])
 
     const loaded = { profiles: {}, sharedLanterns: [], bannedNames: [], reports: [], worldStats: {} }
@@ -182,9 +186,17 @@ export function createStorage({
 
   async function syncSupabase() {
     if (mode !== 'supabase') return
+    const keys = Array.from(dirtyProfiles)
+    const syncWorld = dirtyWorld
+    const batch = pendingReports.slice()
+    dirtyProfiles.clear()
+    dirtyWorld = false
+    pendingReports.length = 0
+
+    let sentProfiles = false
+    let sentWorld = false
+    let sentReports = false
     try {
-      const keys = Array.from(dirtyProfiles)
-      dirtyProfiles.clear()
       if (keys.length > 0) {
         const rows = keys
           .map((k) => state.profiles[k])
@@ -199,17 +211,17 @@ export function createStorage({
             last_seen: p.stats.lastSeen,
           }))
         if (rows.length > 0) {
-          await supabaseRequest('profiles?on_conflict=key', {
+          await supabaseRequest(`${profilesTable}?on_conflict=key`, {
             method: 'POST',
             headers: { Prefer: 'resolution=merge-duplicates' },
             body: JSON.stringify(rows),
           })
         }
       }
+      sentProfiles = true
 
-      if (dirtyWorld) {
-        dirtyWorld = false
-        await supabaseRequest('world_state?on_conflict=id', {
+      if (syncWorld) {
+        await supabaseRequest(`${worldTable}?on_conflict=id`, {
           method: 'POST',
           headers: { Prefer: 'resolution=merge-duplicates' },
           body: JSON.stringify([
@@ -223,9 +235,10 @@ export function createStorage({
           ]),
         })
       }
+      sentWorld = true
 
-      if (pendingReports.length > 0) {
-        const batch = pendingReports.splice(0, pendingReports.length).map((r) => ({
+      if (batch.length > 0) {
+        const reportRows = batch.map((r) => ({
           target_id: r.targetId,
           target_name: r.targetName,
           reporter_name: r.reporterName,
@@ -233,13 +246,19 @@ export function createStorage({
           details: r.details,
           ts: r.ts,
         }))
-        await supabaseRequest('moderation_reports', {
+        await supabaseRequest(reportsTable, {
           method: 'POST',
-          body: JSON.stringify(batch),
+          body: JSON.stringify(reportRows),
         })
       }
+      sentReports = true
     } catch (err) {
-      console.warn('[storage] Supabase sync failed, retaining local file backup:', err?.message || err)
+      if (!sentProfiles) {
+        for (const k of keys) dirtyProfiles.add(k)
+      }
+      if (!sentWorld && syncWorld) dirtyWorld = true
+      if (!sentReports && batch.length > 0) pendingReports.unshift(...batch)
+      console.warn('[storage] Supabase sync failed, queued for retry:', err?.message || err)
     }
   }
 

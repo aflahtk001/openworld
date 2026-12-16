@@ -1128,5 +1128,6 @@ process.on('SIGINT', () => shutdown('SIGINT'))
 process.on('SIGTERM', () => shutdown('SIGTERM'))
 
 httpServer.listen(PORT, '0.0.0.0', () => {
-  console.log(`Veil of Lanterns server listening on http://0.0.0.0:${PORT} (storage: ${storage.getMode()})`)
+  console.log(`Veil of Lanterns server listening on http://0.0.0.0:${PORT}`)
+  console.log(`[storage] mode=${storage.getMode()}`)
 })
