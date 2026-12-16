@@ -42,6 +42,7 @@ export function createStorage({
   tablePrefix = process.env.SUPABASE_TABLE_PREFIX ?? 'lanterns_',
 } = {}) {
   const cleanUrl = supabaseUrl.replace(/\/+$/, '')
+  const isJwtKey = supabaseKey.split('.').length === 3
   const profilesTable = `${tablePrefix}profiles`
   const worldTable = `${tablePrefix}world_state`
   const reportsTable = `${tablePrefix}moderation_reports`
@@ -114,14 +115,17 @@ export function createStorage({
   }
 
   async function supabaseRequest(tablePath, options = {}) {
+    const headers = {
+      apikey: supabaseKey,
+      'Content-Type': 'application/json',
+      ...(options.headers || {}),
+    }
+    if (isJwtKey) {
+      headers.Authorization = `Bearer ${supabaseKey}`
+    }
     const res = await fetch(`${cleanUrl}/rest/v1/${tablePath}`, {
       ...options,
-      headers: {
-        apikey: supabaseKey,
-        Authorization: `Bearer ${supabaseKey}`,
-        'Content-Type': 'application/json',
-        ...(options.headers || {}),
-      },
+      headers,
     })
     if (!res.ok) {
       throw new Error(`Supabase ${tablePath} HTTP ${res.status}`)

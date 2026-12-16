@@ -1,4 +1,5 @@
 import { timingSafeEqual } from 'node:crypto'
+import { readFileSync } from 'node:fs'
 import { readFile } from 'node:fs/promises'
 import { createServer } from 'node:http'
 import path from 'node:path'
@@ -8,6 +9,37 @@ import { buildDist } from './build.mjs'
 import { createStorage } from './src/storage.js'
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
+
+function loadDotEnv() {
+  try {
+    const raw = readFileSync(path.join(__dirname, '.env'), 'utf8')
+    for (const line of raw.split(/\r?\n/)) {
+      const trimmed = line.trim()
+      if (!trimmed || trimmed.startsWith('#')) continue
+      const clean = trimmed.startsWith('export ') ? trimmed.slice(7).trim() : trimmed
+      const eq = clean.indexOf('=')
+      if (eq <= 0) continue
+      const key = clean.slice(0, eq).trim()
+      let val = clean.slice(eq + 1).trim()
+      if (
+        (val.startsWith('"') && val.endsWith('"')) ||
+        (val.startsWith("'") && val.endsWith("'"))
+      ) {
+        val = val.slice(1, -1)
+      }
+      if (key && process.env[key] === undefined) {
+        process.env[key] = val
+      }
+    }
+  } catch (err) {
+    if (err?.code !== 'ENOENT') {
+      console.warn('[env] Failed to read .env:', err?.message || err)
+    }
+  }
+}
+
+loadDotEnv()
+
 const DIST_HTML = path.join(__dirname, 'dist', 'index.html')
 const PORT = Number(process.env.PORT || 3000)
 const ADMIN_TOKEN = process.env.ADMIN_TOKEN || ''
