@@ -1,7 +1,7 @@
 import * as T from 'three'
 import { Reflector } from 'three/addons/objects/Reflector.js'
-import { skyImage, paint, rand, pi, cos, sin, clamp, halo } from './art.js'
-import { winter } from './terrain.js'
+import { skyImage, paint, rand, pi, cos, sin, clamp } from './art.js'
+import { aurora, winter } from './terrain.js'
 
 function makeSky() {
   const sky = new T.Mesh(
@@ -9,7 +9,7 @@ function makeSky() {
     new T.ShaderMaterial({
       side: T.BackSide,
       depthWrite: false,
-      uniforms: { sky: { value: skyImage }, winter: { value: 0 } },
+      uniforms: { sky: { value: skyImage }, winter: { value: 0 }, night: { value: 0 }, time: { value: 0 } },
       vertexShader: `
       varying vec3 worldDir;
       void main() {
@@ -20,7 +20,35 @@ function makeSky() {
       fragmentShader: `
       varying vec3 worldDir;
       uniform sampler2D sky;
-      uniform float winter;
+      uniform float winter, night, time;
+      float starField(vec2 p) {
+        vec2 id=floor(p);
+        vec3 q=fract(id.xyx*vec3(.1031,.1030,.0973));
+        q+=dot(q,q.yzx+33.33);
+        vec3 h=fract((q.xxy+q.yzz)*q.zyx);
+        float r=distance(fract(p),.15+h.xy*.7);
+        return smoothstep(.88,1.,h.z)*(1.-smoothstep(.01,.145,r));
+      }
+      // Project rippling curtains onto the sky dome. Rays fan out towards
+      // the zenith, so the lights also read as ribbons in lake reflections.
+      vec3 polarSky(vec3 ray) {
+        float y=max(ray.y,0.);
+        vec2 p=ray.xz/(y+.17);
+        float t=time*.067;
+        vec3 skyColor=mix(vec3(.046,.125,.195),vec3(.002,.008,.035),smoothstep(.0,.47,y));
+        vec2 st=ray.xz/(1.+y);
+        float stars=starField(st*165.)+.45*starField(st*336.);
+        skyColor+=stars*smoothstep(.04,.36,y)*vec3(.75,.91,1.);
+        float curl=sin(p.x*2.1+t)+.32*sin(p.x*5.-t+.46*sin(p.y*4.))+.14*sin(10.*p.x+t);
+        float d=abs(p.y+.14*p.x)+.87*p.x-.35*curl-1.42-.12*sin(t);
+        float rays=.73+.17*sin(37.*p.x+3.*curl+t)+.1*sin(109.*p.x+curl-t);
+        float veil=exp(-abs(d)*3.45)*(.58+.42*rays);
+        float edge=exp(-abs(d-.16)*9.)*smoothstep(-.72,.2,d);
+        float bloom=exp(-abs(d+.48)*2.3)*rays;
+        vec3 light=vec3(.014,.72,.29)*veil+vec3(.18,.68,.23)*edge;
+        light+=vec3(.12,.065,.33)*bloom+vec3(.005,.16,.12)*exp(-abs(d-1.12)*3.);
+        return skyColor+light*smoothstep(.03,.21,y);
+      }
       void main(){
         vec3 ray=normalize(worldDir);
         float u=atan(ray.x,-ray.z)/3.14159+.31;
@@ -32,6 +60,7 @@ function makeSky() {
         col+=vec3(1.,.55,.23)*(.22*exp(-r*5.)+.7*exp(-r*24.));
         col=mix(col,vec3(1.,.96,.79),1.-smoothstep(.037,.039,r));
         col=mix(col,col*vec3(.42,.67,.87)+vec3(.024,.052,.085),winter);
+        if(night>.001) col=mix(col,polarSky(ray),night);
         gl_FragColor=vec4(col,1.);
         #include <colorspace_fragment>
       }`,
@@ -60,6 +89,8 @@ function makeWater() {
       time: { value: 0 },
       noise: { value: noise },
       range: { value: 225 },
+      night: { value: 0 },
+      haze: { value: new T.Color() },
     },
     vertexShader: `
       varying vec4 vUv;
@@ -75,7 +106,8 @@ function makeWater() {
       varying vec4 vUv;
       varying vec3 world;
       uniform sampler2D tDiffuse, noise;
-      uniform float time,range;
+      uniform float time,range,night;
+      uniform vec3 haze;
       void main(){
         vec2 p=world.xz;
         float dist=length(world-cameraPosition);
@@ -95,8 +127,8 @@ function makeWater() {
         vec3 sunReflection=normalize(vec3(.33,-.28,-1.));
         vec2 delta=gaze.xy-sunReflection.xy+ripple*.13;
         float path=exp(-delta.x*delta.x*115.-delta.y*delta.y*9.)*smoothstep(.7,.93,-gaze.z);
-        col+=vec3(1.,.55,.22)*path*(.08+1.42*smoothstep(.12,.4,ripple.x));
-        col=mix(col,vec3(.22,.32,.61),smoothstep(range*.29,range,dist));
+        col+=vec3(1.,.55,.22)*path*(.08+1.42*smoothstep(.12,.4,ripple.x))*(1.-night);
+        col=mix(col,haze,smoothstep(range*.29,range,dist));
         gl_FragColor=vec4(col,1.);
         #include <colorspace_fragment>
       }`,
@@ -109,62 +141,6 @@ function makeWater() {
   })
   water.rotation.x = -pi / 2
   return water
-}
-
-export function waterfall(parent, x, z, y, h, w, angle = 0) {
-  const group = new T.Group()
-  parent.add(group)
-  group.position.set(x, y, z)
-  group.rotation.y = angle
-  const foam = paint(256, 256, (c) => {
-    c.fillStyle = '#438cca'
-    c.fillRect(0, 0, 256, 256)
-    for (let i = 0; i < 2300; i++) {
-      c.fillStyle = 'rgba(240,254,255,' + rand(0.03, 0.58) + ')'
-      const u = rand(0, 256),
-        v = rand(0, 256),
-        height = rand(4, 140)
-      c.fillRect(u, v, rand(0.3, 4), height)
-      c.fillRect(u, v - 256, 2, height)
-    }
-  })
-  foam.repeat.set(w * 0.34, h * 0.095)
-  const geo = new T.PlaneGeometry(w, h, 28, 20)
-  const pos = geo.attributes.position
-  for (let i = 0; i < pos.count; i++) {
-    const y = pos.getY(i),
-      u = y / h + 0.5
-    pos.setZ(i, 1.7 * Math.sqrt(Math.max(0, 1 - u)) + sin(pos.getX(i) * 6) * 0.16)
-    pos.setX(i, pos.getX(i) * (1 + 0.2 * (1 - u)))
-  }
-  const fall = new T.Mesh(
-    geo,
-    new T.MeshBasicMaterial({ map: foam, transparent: true, opacity: 0.86, side: T.DoubleSide }),
-  )
-  group.add(fall)
-  fall.position.y = h / 2
-  const mist = []
-  const material = new T.SpriteMaterial({
-    map: halo,
-    color: 0xb6eaff,
-    opacity: 0.4,
-    depthWrite: false,
-    blending: T.AdditiveBlending,
-  })
-  for (let i = 0; i < 15; i++) {
-    const s = new T.Sprite(material)
-    s.position.set(rand(-w * 0.55, w * 0.55), 0, rand(0, 2))
-    group.add(s)
-    mist.push(s)
-  }
-  return (time) => {
-    foam.offset.y = time * 0.82
-    mist.forEach((s, i) => {
-      const t = (time * 0.52 + i * 0.32) % 1
-      s.scale.setScalar(3 + 4 * sin(pi * t))
-      s.position.y = 2 * t
-    })
-  }
 }
 
 // Small flocks glide above the waterways. Use one draw call for both wings
@@ -224,6 +200,9 @@ export function atmosphere(scene) {
   fill.position.set(20, 9, 25)
   scene.add(sky, water, sun, fill, new T.HemisphereLight(0xd6dcff, 0x9178b9, 1.48))
   scene.fog = new T.FogExp2(0x8298d7, 0.0073)
+  water.material.uniforms.haze.value = scene.fog.color
+  const polarFog = new T.Color(0x3c637a)
+  const moon = new T.Color(0x9acffe)
 
   const petals = new T.InstancedMesh(
     new T.SphereGeometry(1, 5, 3),
@@ -251,10 +230,18 @@ export function atmosphere(scene) {
   return (time, player) => {
     glide(time)
     const snow = winter(player.x, player.z)
+    const night = aurora(player.x, player.z)
+    sky.material.uniforms.night.value = night
+    sky.material.uniforms.time.value = time
+    water.material.uniforms.night.value = night
+    sun.color.setHex(0xffdcc3).lerp(moon, night)
+    sun.intensity = 2.05 - night * 0.98
+    fill.intensity = 0.54 - night * 0.41
+    scene.fog.color.setHex(0x8298d7).lerp(polarFog, night)
     const altitude = clamp((player.y - 14) / 72, 0, 1)
     const rural = clamp((Math.hypot(player.x, player.z) - 55) / 80, 0, 1)
     sky.material.uniforms.winter.value = snow
-    const haze = 0.0073 - 0.0037 * rural + 0.0021 * snow
+    const haze = 0.0073 - 0.0037 * rural + 0.0021 * snow + 0.0033 * night
     scene.fog.density = T.MathUtils.lerp(haze, 0.00205, altitude)
     water.material.uniforms.range.value = 1.65 / scene.fog.density
     water.material.uniforms.time.value = time

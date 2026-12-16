@@ -1,6 +1,9 @@
 import { islands, bridges, destinations, spirits, doors } from './land.js'
 import { bounds, terrainHeight, winter, roads } from './terrain.js'
+import { basins, waterLevel } from './headwaters.js'
 import { pi, clamp } from './art.js'
+import { valley } from './bounds.js'
+import { trailheads } from './frontier.js'
 
 const $ = (id) => document.getElementById(id)
 const USERNAME_KEY = 'lanterns-username-v1'
@@ -256,21 +259,22 @@ const mapHeight = bounds.south - bounds.north
 let chart
 function terrainChart(walls) {
   const base = document.createElement('canvas')
-  base.width = mapWidth * 2
-  base.height = mapHeight * 2
+  base.width = mapWidth
+  base.height = mapHeight
   const c = base.getContext('2d')
   const pixels = c.createImageData(base.width, base.height)
   const data = pixels.data
   for (let row = 0; row < base.height; row++) {
-    const z = bounds.north + row * 0.5
+    const z = bounds.north + row
     for (let col = 0; col < base.width; col++) {
-      const x = bounds.west + col * 0.5
+      const x = bounds.west + col
       const k = (row * base.width + col) * 4
       const h = terrainHeight(x, z)
       const light = clamp((terrainHeight(x + 1, z + 1) - h) * 19, -42, 46)
       const grain = Math.random() * 12 - 6
-      if (h <= 0) {
-        const shallow = (h + 2) * 18
+      const level = waterLevel(x, z)
+      if (h <= level) {
+        const shallow = Math.max(0, h - level + 2) * 18
         data[k] = 16 + grain + shallow
         data[k + 1] = 60 + grain + shallow * 1.7
         data[k + 2] = 82 + grain + shallow * 1.72
@@ -286,7 +290,7 @@ function terrainChart(walls) {
     }
   }
   c.putImageData(pixels, 0, 0)
-  c.setTransform(2, 0, 0, 2, -bounds.west * 2, -bounds.north * 2)
+  c.translate(-bounds.west, -bounds.north)
   for (const land of islands) {
     const { x, z, w, d } = land
     c.beginPath()
@@ -302,7 +306,10 @@ function terrainChart(walls) {
   for (const road of roads) {
     c.beginPath()
     for (const [x, z] of road) c.lineTo(x, z)
-    c.lineWidth = 2.85
+    c.lineWidth = 7
+    c.strokeStyle = '#354d5088'
+    c.stroke()
+    c.lineWidth = 3.7
     c.strokeStyle = '#f5d295db'
     c.stroke()
   }
@@ -320,6 +327,11 @@ function terrainChart(walls) {
       c.lineWidth = 0.74
       c.strokeRect(x - w, z - d, w * 2, d * 2)
     } else if (w < 1.2) {
+      if (x < valley.west || x > valley.east || z < valley.north || z > valley.south) {
+        c.fillStyle = z < valley.north ? '#285e7055' : x < valley.west && z < 180 ? '#ab50277a' : '#1951357a'
+        c.fillRect(x - 2, z - 2, 4, 4)
+        continue
+      }
       c.fillStyle = x < -174 ? '#b46134' : Math.abs(x) < 50 && z > -57 && z < 83 ? '#ecabc2' : '#144c45aa'
       c.beginPath()
       c.arc(x, z, 1.82, 0, pi * 2)
@@ -332,7 +344,7 @@ function drawMap(canvas, player, yaw, progress, walls, remotes = [], event = nul
   const c = canvas.getContext('2d')
   chart ??= terrainChart(walls)
   c.drawImage(chart, 0, 0)
-  c.setTransform(2, 0, 0, 2, -bounds.west * 2, -bounds.north * 2)
+  c.translate(-bounds.west, -bounds.north)
   for (const [i, light] of spirits.entries()) {
     const done = progress.found.includes(i)
     c.save()
@@ -419,6 +431,7 @@ export function interfacePanels({
   progress,
   stop,
   travel,
+  visitFalls,
   track,
   position,
   walls,
@@ -448,13 +461,23 @@ export function interfacePanels({
   function map() {
     show(`<div class="map-window">
       <h1>Crescent Isles</h1>
-      <div class="atlas"><canvas width="${mapWidth * 2}" height="${mapHeight * 2}"></canvas></div>
+      <div class="atlas">
+        <canvas width="${mapWidth}" height="${mapHeight}"></canvas>
+        <button class="map-zoom">+ Valley</button>
+      </div>
       <div class="legend"><span>◆</span> Spirit lantern <span>◇</span> Collected</div>
       <div id="mapPlayers" class="map-players" hidden></div>
       <p>Select a destination to teleport or track a lantern.</p>
       <div class="route" hidden></div>
     </div>`)
     const atlas = panel.querySelector('.atlas')
+    const zoom = atlas.querySelector('.map-zoom')
+    zoom.onclick = () => {
+      const closeUp = atlas.classList.toggle('valley')
+      zoom.textContent = closeUp ? '− World' : '+ Valley'
+      selectPin(null)
+      panel.querySelector('.route').hidden = true
+    }
     const mapPlayersEl = panel.querySelector('#mapPlayers')
     const pos = position()
     const remotes =
@@ -487,8 +510,9 @@ export function interfacePanels({
       const pin = document.createElement('button')
       pin.className = 'pin'
       pin.textContent = d.name
-      pin.style.left = ((d.x - bounds.west) / mapWidth) * 100 + '%'
-      pin.style.top = ((d.z - bounds.north) / mapHeight) * 100 + '%'
+      pin.style.setProperty('--x', ((d.x - bounds.west) / mapWidth) * 100 + '%')
+      pin.style.setProperty('--z', ((d.z - bounds.north) / mapHeight) * 100 + '%')
+      if (trailheads.includes(d)) pin.classList.add('wilderness')
       pin.dataset.place = d.name
       atlas.appendChild(pin)
       pin.onclick = () => {
@@ -497,6 +521,13 @@ export function interfacePanels({
         route.replaceChildren()
         selectPin(pin)
         addRouteAction(route, 'Teleport to ' + d.name, () => travel(d))
+        for (const b of basins) {
+          const destination = b.name === 'Lake Willow' ? 'Willowbank' : b.name
+          if (d.name !== destination) continue
+          const label = b.name === 'Sakura Bay' ? (b.x < 0 ? 'West falls' : 'East falls')
+            : b.name === 'Lake Willow' ? 'Willow falls' : 'Upper lake'
+          addRouteAction(route, label + ' · 360°', () => visitFalls(b))
+        }
         for (const n of d.lanterns ?? []) {
           if (!progress.found.includes(n)) addRouteAction(route, 'Track ' + spirits[n].name, () => track(n))
         }

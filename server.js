@@ -6,6 +6,7 @@ import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { Server } from 'socket.io'
 import { buildDist } from './build.mjs'
+import { bounds } from './src/bounds.js'
 import { createStorage } from './src/storage.js'
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
@@ -187,9 +188,9 @@ function sanitizeVisitedList(raw) {
 function sanitizeInitialState(raw) {
   const s = raw && typeof raw === 'object' ? raw : {}
   return {
-    x: typeof s.x === 'number' && Number.isFinite(s.x) ? clamp(s.x, -450, 450) : DEFAULT_STATE.x,
+    x: typeof s.x === 'number' && Number.isFinite(s.x) ? clamp(s.x, bounds.west, bounds.east) : DEFAULT_STATE.x,
     y: typeof s.y === 'number' && Number.isFinite(s.y) ? clamp(s.y, -10, 180) : DEFAULT_STATE.y,
-    z: typeof s.z === 'number' && Number.isFinite(s.z) ? clamp(s.z, -450, 450) : DEFAULT_STATE.z,
+    z: typeof s.z === 'number' && Number.isFinite(s.z) ? clamp(s.z, bounds.north, bounds.south) : DEFAULT_STATE.z,
     rotY: typeof s.rotY === 'number' && Number.isFinite(s.rotY) ? s.rotY : DEFAULT_STATE.rotY,
     speed:
       typeof s.speed === 'number' && Number.isFinite(s.speed)
@@ -681,9 +682,9 @@ io.on('connection', (socket) => {
     if (!player || !isValidMoveState(state)) return
     if (!allowAction(moveRateLimits, player.id, MOVE_WINDOW_MS, MOVE_MAX_MESSAGES)) return
 
-    player.x = clamp(state.x, -450, 450)
+    player.x = clamp(state.x, bounds.west, bounds.east)
     player.y = clamp(state.y, -10, 180)
-    player.z = clamp(state.z, -450, 450)
+    player.z = clamp(state.z, bounds.north, bounds.south)
     player.rotY = state.rotY
     player.speed = clamp(state.speed, 0, 16)
     player.air = state.air
@@ -748,8 +749,8 @@ io.on('connection', (socket) => {
     if (!boat) {
       boat = {
         id: boatId,
-        x: clamp(x, -450, 450),
-        z: clamp(z, -450, 450),
+        x: clamp(x, bounds.west, bounds.east),
+        z: clamp(z, bounds.north, bounds.south),
         rotY,
         driverId: null,
         passengers: [],
@@ -803,8 +804,8 @@ io.on('connection', (socket) => {
     const boat = boats.get(boatId)
     if (!boat || boat.driverId !== player.id) return
 
-    boat.x = clamp(x, -450, 450)
-    boat.z = clamp(z, -450, 450)
+    boat.x = clamp(x, bounds.west, bounds.east)
+    boat.z = clamp(z, bounds.north, bounds.south)
     boat.rotY = rotY
 
     socket.broadcast.to('joined').emit('boat:moved', {

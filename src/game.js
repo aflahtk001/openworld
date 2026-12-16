@@ -13,8 +13,9 @@ import { createNetwork } from './network.js'
 import { createChat } from './chat.js'
 import { createVoice } from './voice.js'
 import { soundscape } from './audio.js'
-import { ground, home, doors, spirits, region, blocked, bridgeRails } from './land.js'
-import { atPeak, onMountain, summit, terrainHeight, winter } from './terrain.js'
+import { ground, home, doors, spirits, region, blocked, bridgeRails, nearbyWalls } from './land.js'
+import { atPeak, aurora, onMountain, summit, terrainHeight, winter } from './terrain.js'
+import { basinAt, lakeArrival, waterLevel } from './headwaters.js'
 
 const $ = (id) => document.getElementById(id)
 const canvas = $('world')
@@ -55,7 +56,8 @@ let movementBasis = 0
 let previousInput = null
 let manualUntil = 0
 let following = false
-let panorama = false
+let panorama = null
+let orbiting = false
 let yaw = 0,
   pitch = 0.092,
   velocity = 0,
@@ -67,6 +69,7 @@ const held = new Set()
 const stick = { x: 0, y: 0 }
 const drag = { id: null, x: 0, y: 0 }
 const floor = (x, z) => (area === outside ? ground(x, z) : 0)
+const swimming = () => room < 0 && !sea.active && player.y < waterLevel(player.x, player.z)
 const rooms = new Map()
 const remotePlayers = new Map()
 const boatStates = new Map()
@@ -133,14 +136,23 @@ function resetCamera(heading, elevation) {
   focus.copy(player)
   boomLength = cameraDistance()
 }
-function viewFromSummit(active) {
-  panorama = active
-  $('hud').classList.toggle('panorama', active)
-  resetCamera(active ? 0.29 : 0.14, active ? 0.313 : 0.44)
+function setPanorama(view) {
+  const previous = panorama
+  panorama = view
+  $('hud').classList.toggle('panorama', Boolean(view))
+  if (view && view !== summit) {
+    orbiting = !matchMedia('(prefers-reduced-motion: reduce)').matches
+    yaw = -0.62
+    pitch = 0.58
+  } else if (!view && previous && previous !== summit) {
+    resetCamera(lakeArrival(previous).heading, 0.29)
+  } else {
+    resetCamera(view ? 0.29 : 0.14, view ? 0.313 : 0.44)
+  }
 }
 function teleport(index, location, heading = 0) {
   stop()
-  if (panorama) viewFromSummit(false)
+  if (panorama) setPanorama(null)
   if (sea.active) {
     const bid = sea.boatId
     sea.reset()
@@ -158,10 +170,12 @@ function teleport(index, location, heading = 0) {
   area = room < 0 ? outside : rooms.get(room)
   area.scene.add(hero.root, hero.shadow)
   player.set(location.x, floor(location.x, location.z), location.z)
-  resetCamera(
-    heading,
-    room >= 0 ? 0.14 : atPeak(player.x, player.z) ? 0.44 : onMountain(player.x, player.z) ? -0.36 : 0.092,
-  )
+  let elevation = 0.092
+  if (room >= 0) elevation = 0.14
+  else if (atPeak(player.x, player.z)) elevation = 0.44
+  else if (onMountain(player.x, player.z)) elevation = -0.36
+  else if (aurora(player.x, player.z) > 0.8) elevation = -0.109
+  resetCamera(heading, elevation)
   velocity = 0
   air = false
   nearby = null
@@ -199,6 +213,11 @@ const panels = interfacePanels({
   walls: outside.walls,
   position: () => ({ player: room < 0 ? player : doors[room], yaw }),
   travel: (d) => teleport(-1, d, d.heading ?? 0),
+  visitFalls: (basin) => {
+    const landing = lakeArrival(basin)
+    teleport(-1, landing, landing.heading)
+    setPanorama(basin)
+  },
   track: (i) => {
     tracked = i
     notify('Tracking ' + spirits[i].name)
@@ -310,7 +329,7 @@ function getLocalState() {
     rotY: hero.root.rotation.y,
     speed: currentSpeed,
     air,
-    swimming: !sea.active && player.y < 0,
+    swimming: swimming(),
     room,
     boatId: sea.active && sea.boatId >= 0 ? sea.boatId : null,
     seat: sea.active ? sea.seat : -1,
@@ -1048,7 +1067,7 @@ function updateQuest() {
     } else if (!air && atPeak(player.x, player.z)) {
       action = {
         label: panorama ? 'Return to trail' : 'Take in the view',
-        run: () => viewFromSummit(!panorama),
+        run: () => setPanorama(panorama ? null : summit),
       }
     }
     doors.forEach((d, i) => {
@@ -1077,6 +1096,9 @@ function updateQuest() {
           teleport(-1, { x: door.x, z: door.z + 3.45 }, pi)
         },
       }
+  }
+  if (panorama && panorama !== summit) {
+    action = { label: 'Explore upper lake', run: () => setPanorama(null) }
   }
   if (action?.label !== nearby?.label) {
     $('use').hidden = !action
@@ -1110,7 +1132,7 @@ window.addEventListener('keydown', (e) => {
   if (e.code === 'Escape' || e.code === 'KeyM') {
     if (!$('panel').hidden) panels.close()
     else if (e.code === 'KeyM') panels.map()
-    else if (panorama) viewFromSummit(false)
+    else if (panorama) setPanorama(null)
     else panels.paused()
     return
   }
@@ -1143,6 +1165,7 @@ window.addEventListener('keyup', (e) => {
   if (e.code === 'KeyV') voice.setPttHeld(false)
 })
 function turnCamera(horizontal, vertical) {
+  orbiting = false
   yaw += horizontal
   movementBasis += horizontal
   pitch = clamp(pitch + vertical, -0.54, 1.18)
@@ -1212,10 +1235,10 @@ function move(dt) {
       currentSpeed = 0
       return
     }
-    viewFromSummit(false)
+    setPanorama(null)
   }
   const running = held.has('ShiftLeft') || held.has('ShiftRight') || hypot(stick.x, stick.y) > 0.86
-  const maxSpeed = sea.active ? 12 : player.y < 0 ? 4 : running ? 9.6 : 4.85
+  const maxSpeed = sea.active ? 12 : swimming() ? 4 : running ? 9.6 : 4.85
   const speed = moving ? maxSpeed * min(1, length) : 0
   currentSpeed = sea.active ? 0 : speed
   if ((moving || air || sea.active) && localEmote) {
@@ -1248,6 +1271,7 @@ function move(dt) {
       const slope = (terrainHeight(x + dx, z + dz) - terrainHeight(x - dx, z - dz)) / 8
       elevation = atPeak(x, z) ? 0.44 : clamp(0.21 - Math.atan(slope) * 0.84, -0.5, 1.12)
     }
+    if (room < 0 && !sea.active) elevation -= 0.15 * aurora(player.x, player.z)
     pitch = T.MathUtils.damp(pitch, elevation, mountain ? 5.2 : 2.1, dt)
   }
   if (sea.active) {
@@ -1266,14 +1290,14 @@ function move(dt) {
     player.y = y
   }
   hero.root.position.copy(player)
-  hero.shadow.visible = y >= 0
+  hero.shadow.visible = room >= 0 || y >= waterLevel(player.x, player.z)
   hero.shadow.position.set(player.x, y + 0.045, player.z)
   const { x, z } = player
   hero.shadow.quaternion.setFromUnitVectors(
     V(0, 0, 1),
     V(floor(x - 0.1, z) - floor(x + 0.1, z), 0.2, floor(x, z - 0.1) - floor(x, z + 0.1)).normalize(),
   )
-  hero.update(elapsed, dt, speed, air, player.y < 0, localEmote)
+  hero.update(elapsed, dt, speed, air, swimming(), localEmote)
 }
 function walk(dx, dz) {
   const onRail = room < 0 && bridgeRails(player.x, player.z, player.y)
@@ -1281,7 +1305,16 @@ function walk(dx, dz) {
     area === outside
       ? inBounds(x, z) && (onRail || !bridgeRails(x, z, player.y))
       : abs(x) < 7.3 && abs(z) < 8.3
-  const free = (x, z) => limit(x, z) && !blocked(area.walls, x, player.y, z)
+  const free = (x, z) => {
+    if (!limit(x, z) || blocked(area.walls, x, player.y, z)) return false
+    // A swimmer can go over the brink, but cannot walk back up the vertical face.
+    const basin = room < 0 && basinAt(x, z, 9)
+    if (basin && player.z > basin.z && z < player.z) {
+      const rise = ground(x, z) - max(player.y, ground(player.x, player.z))
+      if (rise > (player.z - z) * 2.5) return false
+    }
+    return true
+  }
   const nextX = player.x + dx,
     nextZ = player.z + dz
   if (free(nextX, player.z)) player.x = nextX
@@ -1289,7 +1322,7 @@ function walk(dx, dz) {
 }
 function surface() {
   let y = floor(player.x, player.z)
-  for (const o of area.walls) {
+  for (const o of nearbyWalls(area.walls, player.x, player.z)) {
     if (o.h <= player.y + 0.01 && abs(o.x - player.x) < o.w + 0.33 && abs(o.z - player.z) < o.d + 0.33)
       y = max(y, o.h)
   }
@@ -1303,6 +1336,20 @@ function cameraDistance() {
 function look(dt) {
   if (panorama) {
     hero.root.visible = hero.shadow.visible = false
+    if (panorama !== summit) {
+      const b = panorama
+      if (orbiting && drag.id === null) yaw -= dt * 0.16
+      // Rise above the mountain on the return leg, keeping the lake in view.
+      const back = T.MathUtils.smoothstep(-cos(yaw), -0.63, 0.87)
+      const tilt = clamp(pitch + back * 0.63, 0.03 + back * 1.14, 1.52)
+      const radius = max(1.77 * b.radius, b.level * 1.45, b.length * 1.68)
+      const distance = radius / Math.tan((camera.fov * pi) / 360) / min(camera.aspect, 1.27)
+      const target = V(b.x, b.level * (0.79 + 0.18 * back), b.z - b.length * (0.35 + 0.27 * back))
+      camera.position.set(-sin(yaw) * cos(tilt), sin(tilt), cos(yaw) * cos(tilt))
+      camera.position.multiplyScalar(distance).add(target)
+      camera.lookAt(target)
+      return
+    }
     camera.position.set(summit.x, terrainHeight(summit.x, summit.z) + 4, summit.z - 11)
     camera.rotation.set(-pitch, -yaw, 0, 'YXZ')
     return
@@ -1332,7 +1379,8 @@ function look(dt) {
   const lift = sea.active ? 2.74 : room >= 0 ? 0.38 : clamp(1.58 - pitch * 3, 0.6, 1.3)
   target.y += clamp((boomLength - 2.4) * 0.258, 0, lift)
   camera.position.copy(target).addScaledVector(dir, boomLength)
-  camera.position.y = max(camera.position.y, floor(camera.position.x, camera.position.z) + 0.35, 0.36)
+  const level = room < 0 ? waterLevel(camera.position.x, camera.position.z) : 0
+  camera.position.y = max(camera.position.y, floor(camera.position.x, camera.position.z) + 0.35, level + 0.36)
   camera.lookAt(target)
 }
 const ctx = $('compass').getContext('2d')
@@ -1427,7 +1475,7 @@ function updateRemotes(dt) {
     remote.avatar.root.position.copy(remote.pos)
     remote.avatar.root.rotation.y = remote.rotY
     remote.avatar.shadow.position.set(remote.pos.x, remote.pos.y + 0.045, remote.pos.z)
-    remote.avatar.shadow.visible = remote.pos.y >= 0
+    remote.avatar.shadow.visible = !remote.swimming && remote.pos.y >= 0
     remote.avatar.update(elapsed, dt, remote.speed, remote.air, remote.swimming, remote.emote)
   }
 }

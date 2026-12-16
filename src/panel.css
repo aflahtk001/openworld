@@ -42,6 +42,7 @@
 }
 .atlas {
   position: relative;
+  container-type: inline-size;
   width: 100%;
   border: 1px solid #ffdb9a88;
   border-radius: 9px;
@@ -50,6 +51,95 @@
 .atlas canvas {
   width: 100%;
   display: block;
+}
+.atlas.valley canvas {
+  transform: scale(2);
+}
+.atlas.valley .map-zoom {
+  top: 7px;
+  bottom: auto;
+}
+.atlas .map-zoom {
+  position: absolute;
+  bottom: 7px;
+  left: 7px;
+  font-size: 12px;
+  padding: 5px 10px;
+  background: #14213c;
+  z-index: 1;
+}
+.atlas .pin {
+  left: var(--x);
+  top: var(--z);
+}
+.atlas.valley .pin {
+  left: calc(2 * var(--x) - 50%);
+  top: calc(2 * var(--z) - 50%);
+}
+.atlas.valley .wilderness {
+  display: none;
+}
+.atlas:not(.valley) .pin {
+  font-size: clamp(9px, 1.81cqw, 13px);
+  padding: 2px 4px;
+}
+.atlas .wilderness {
+  border-color: #8bf4ce;
+  color: #ecfffb;
+  background: #10353af5;
+}
+.atlas:not(.valley)
+  .pin:is(
+    [data-place='Briar Glen'],
+    [data-place='Sakura Bay'],
+    [data-place='Sunmirror Lake'],
+    [data-place='Snowbell Village'],
+    [data-place='Frostspire Keep']
+  ) {
+  transform: translate(5px, -50%);
+}
+.atlas:not(.valley)
+  .pin:is(
+    [data-place='Mistveil Falls'],
+    [data-place='Willowbank'],
+    [data-place='Mount Arashi'],
+    [data-place='Jade Falls']
+  ) {
+  transform: translate(calc(-100% - 5px), -50%);
+}
+.atlas:not(.valley) .pin[data-place='Hoshino Shrine'] {
+  transform: translate(-75%, 5px);
+}
+.atlas:not(.valley) .pin[data-place='Stillwater Camp'] {
+  transform: translate(-90%, 5px);
+}
+.atlas:not(.valley) .pin[data-place='Arashi Summit'] {
+  transform: translate(-50%, -50%);
+}
+@container (width < 500px) {
+  .atlas.valley .map-zoom {
+    top: 4px;
+    padding: 3px 8px;
+  }
+  .atlas:not(.valley) .pin:not(.wilderness) {
+    display: none;
+  }
+  .atlas:not(.valley) .map-zoom {
+    left: 50%;
+    top: 50%;
+    bottom: auto;
+    right: auto;
+    transform: translate(-50%, -50%);
+  }
+  .atlas .wilderness {
+    max-width: 22%;
+    font-size: 9px;
+    transform: translate(-50%, -50%);
+    white-space: normal;
+  }
+}
+.atlas .pin.chosen {
+  background: #8b4e33;
 }
 .pin {
   position: absolute;

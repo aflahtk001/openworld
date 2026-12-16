@@ -1,4 +1,6 @@
-import { abs, pi, hypot } from './art.js'
+import { basinAt, waterLevel } from './headwaters.js'
+import { valley } from './bounds.js'
+import { crossings, lodges, trailheads } from './frontier.js'
 import {
   atPeak,
   onMountain,
@@ -10,6 +12,7 @@ import {
   settlements,
 } from './terrain.js'
 
+const { abs, PI: pi, hypot } = Math
 export const home = { x: 0, z: 22 }
 export const islands = [
   { x: 0, z: -33, w: 84, d: 74, y: 1.3, type: 'town' },
@@ -25,6 +28,7 @@ export const bridges = [
   { x: 54, z: -10, w: 6.2, d: 24, y: 1.3, rise: 1.4, arch: 1.72, across: true, stone: true },
   { x: 103 + snowOffset.x, z: -51 + snowOffset.z, w: 7, d: 18, y: 9.5, rise: -6.8, arch: 0.33, stone: true },
   { x: 8, z: -210, w: 6, d: 38, y: 3.4, rise: 2.6, arch: 1.55, across: true, stone: true },
+  ...crossings,
 ]
 export function deck(bridge, t) {
   return bridge.y + bridge.rise * t + bridge.arch * 4 * t * (1 - t)
@@ -40,9 +44,18 @@ export function ground(x, z) {
   for (const island of islands) {
     if (abs(x - island.x) <= island.w / 2 && abs(z - island.z) <= island.d / 2) return island.y
   }
-  return Math.max(-1.01, terrainHeight(x, z))
+  return Math.max(waterLevel(x, z) - 1.01, terrainHeight(x, z))
 }
 export function region(x, z) {
+  for (const place of trailheads) {
+    if (hypot(x - place.x, z - place.z) < 50) return place.name
+  }
+  if (z < valley.north) return x < -240 ? 'Frostpine Forest' : x > 370 ? 'Starlit Woods' : 'Aurora Pines'
+  if (z > valley.south) return x < -310 ? 'Firefly Marsh' : x > 400 ? 'Suncrest Hills' : 'Stonewatch Ridge'
+  if (x < valley.west) return 'Copperwood'
+  if (x > valley.east) return 'Fern Hollow'
+  const basin = basinAt(x, z)
+  if (basin) return basin.name
   if (atPeak(x, z)) return 'Arashi Summit'
   if (onMountain(x, z)) return 'Mount Arashi'
   if (x > 191 && x < 277 && z < -64 && z > -213) return z < -152 ? 'Frostspire Keep' : 'Snowbell Village'
@@ -95,6 +108,15 @@ export const doors = [
     x: settlements[2].x + 11,
     z: settlements[2].z - 10.5,
   },
+  // Append new rooms so saved room numbers and multiplayer IDs stay stable.
+  ...lodges.map(({ x, z, name, style }) => ({
+    x,
+    z: z + (style === 'round' ? 4.35 : 3.91),
+    name,
+    room: name,
+    style,
+  })),
+  { name: 'Suncrest Mill', room: 'Suncrest Mill', x: 558, z: 462, style: 'mill' },
 ]
 export const spirits = [
   { name: 'The waterfront', x: -6, z: 0.9 },
@@ -120,6 +142,7 @@ export const destinations = [
   { name: 'Sunmirror Lake', x: 108, z: 197 },
   { name: 'Mount Arashi', ...trailhead },
   { name: 'Arashi Summit', x: summit.x, z: summit.z - 9, heading: 0.14 },
+  ...trailheads,
 ]
 
 export function collisionMap(builder, walls = [], offset = { x: 0, z: 0 }) {
@@ -128,8 +151,30 @@ export function collisionMap(builder, walls = [], offset = { x: 0, z: 0 }) {
   return walls
 }
 
+// Keep the full array for the atlas, but only test nearby trunks and buildings
+// when moving or tracing the follow camera. Room walls are small, unindexed sets.
+const spatial = new WeakMap()
+const cell = (n) => Math.floor(n / 12)
+const margin = 4
+export function indexWalls(walls) {
+  const grid = new Map()
+  for (const o of walls) {
+    for (let i = cell(o.x - o.w - margin); i <= cell(o.x + o.w + margin); i++)
+      for (let j = cell(o.z - o.d - margin); j <= cell(o.z + o.d + margin); j++) {
+        const id = i + 256 * j
+        if (!grid.has(id)) grid.set(id, [])
+        grid.get(id).push(o)
+      }
+  }
+  spatial.set(walls, grid)
+}
+export function nearbyWalls(walls, x, z) {
+  const grid = spatial.get(walls)
+  return grid ? (grid.get(cell(x) + 256 * cell(z)) ?? []) : walls
+}
 export function blocked(walls, x, y, z, r = 0.33) {
-  return walls.some((o) => y < o.h && abs(x - o.x) < o.w + r && abs(z - o.z) < o.d + r)
+  const candidates = r > margin ? walls : nearbyWalls(walls, x, z)
+  return candidates.some((o) => y < o.h && abs(x - o.x) < o.w + r && abs(z - o.z) < o.d + r)
 }
 export function bridgeRails(x, z, y) {
   for (const b of bridges) {

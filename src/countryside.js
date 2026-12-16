@@ -1,4 +1,5 @@
 import * as T from 'three'
+import { basinAt } from './headwaters.js'
 import {
   V,
   Builder,
@@ -16,19 +17,12 @@ import {
   unlit,
   pool,
 } from './art.js'
-import { pine, lantern, post } from './scenery.js'
+import { gate, pine, lantern, post } from './scenery.js'
 import { tuft } from './details.js'
-import {
-  terrainHeight,
-  settlements,
-  cottages,
-  camps,
-  roadDistance,
-  summit,
-  bounds,
-  winter,
-} from './terrain.js'
+import { terrainHeight, settlements, cottages, camps, roadDistance, summit, winter } from './terrain.js'
 import { islands } from './land.js'
+import { valley } from './bounds.js'
+import { lodges, trails } from './frontier.js'
 
 const bark = 0x522f2c,
   cream = 0xffdd9b,
@@ -335,11 +329,11 @@ function villages(b, updates) {
       }
     }
   })
-  cottages.forEach(({ x, z, level, style }) => {
+  for (const { x, z, level, style } of [...cottages, ...lodges]) {
     if (style === 'round') roundhouse(b, x, level, z)
     else homestead(b, x, level, z, style === 'farm' ? 2 : 1)
     post(b, x - 5.22, level, z + 4, 0.96)
-  })
+  }
 }
 function tent(b, updates, { x, y, z }) {
   for (const s of [-1, 1]) {
@@ -516,6 +510,13 @@ function poplar(b, x, y, z, s) {
   b.block(x, z, 0.41 * s, 0.41 * s, y + 6 * s)
 }
 function reserved(x, z) {
+  if (basinAt(x, z, 4)) return true
+  if (
+    basinAt(x, z, 28) &&
+    (abs(terrainHeight(x - 1, z) - terrainHeight(x + 1, z)) > 1.6 ||
+      abs(terrainHeight(x, z - 1) - terrainHeight(x, z + 1)) > 1.6)
+  )
+    return true
   if (roadDistance(x, z) < 4) return true
   if (islands.some((l) => abs(x - l.x) < l.w / 2 + 2 && abs(z - l.z) < l.d / 2 + 2)) return true
   if (settlements.some((site) => hypot(x - site.x, z - site.z) < site.radius + 1)) return true
@@ -526,8 +527,8 @@ function reserved(x, z) {
 function groves(b) {
   // Dense, uneven groves surround broad stretches of open grassland.
   for (let i = 0; i < 3500; i++) {
-    const x = rand(bounds.west, bounds.east),
-      z = rand(bounds.north, bounds.south)
+    const x = rand(valley.west, valley.east),
+      z = rand(valley.north, valley.south)
     const y = terrainHeight(x, z)
     const density = sin(x * 0.064 + z * 0.025) + cos(z * 0.083) + 0.75 * sin(x * 0.047 - z * 0.062)
     if (y < 1 || y > 49 || density < 0.73 || reserved(x, z)) continue
@@ -537,8 +538,8 @@ function groves(b) {
     else broadleaf(b, x, y, z, scale, x < -170 ? 1 : z > 45 ? 2 : 0)
   }
   for (let i = 0; i < 7700; i++) {
-    const x = rand(bounds.west, bounds.east),
-      z = rand(bounds.north, bounds.south)
+    const x = rand(valley.west, valley.east),
+      z = rand(valley.north, valley.south)
     const y = terrainHeight(x, z)
     if (y < 0.1 || y > 37 || winter(x, z) > 0.48 || reserved(x, z)) continue
     if (i % 13 === 0)
@@ -562,9 +563,82 @@ function groves(b) {
       }
   }
 }
+function waypoints(b, updates) {
+  windmill(b, updates, 558, 9, 457)
+  cart(b, 566, 9, 460)
+  well(b, -589, 7, -103)
+  gate(b, -584, 7, -99, 1.12)
+  // A ring of weathered standing stones with a clear southern approach.
+  for (let i = 1; i < 12; i++) {
+    const angle = (i * pi) / 6,
+      x = 76 + 11 * sin(angle),
+      z = 454 + 11 * cos(angle)
+    const h = rand(4.2, 8.4)
+    b.rock(x, 30 + h * 0.39, z, 2.96, h * 1.31, 2.44, 0x686177)
+    b.block(x, z, 1.86, 1.69, 30 + h)
+    lantern(b, 76 + 9.18 * sin(angle), 32, 454 + 9.18 * cos(angle), 0.85)
+  }
+  gate(b, 76, 30, 449, 1.36)
+  // Alternate cairns and warm lanterns by distance, independent of the
+  // number of control points along each winding trail.
+  for (const path of trails) {
+    let next = 14
+    let side = 1
+    for (let i = 1; i < path.length; i++) {
+      const [a, c] = path[i - 1],
+        [x, z] = path[i]
+      const distance = hypot(x - a, z - c)
+      while (next <= distance) {
+        const px = a + ((x - a) * next - side * (z - c) * 3.04) / distance
+        const pz = c + ((z - c) * next + side * (x - a) * 3.04) / distance
+        const y = terrainHeight(px, pz)
+        if (y > 0.6 && roadDistance(px, pz) > 2.4) {
+          if (side > 0) post(b, px, y, pz, 0.84)
+          else {
+            for (let k = 0; k < 4; k++) {
+              const w = 1.25 - k * 0.25
+              b.rock(px, y + 0.27 * k, pz, w, 0.48, w, k === 3 ? 0xf3dfac : 0x746c7a)
+            }
+          }
+        }
+        next += rand(36, 59)
+        side *= -1
+      }
+      next -= distance
+    }
+  }
+  // Fireflies move in small, independently drifting groups above the reeds.
+  const lights = new T.InstancedMesh(
+    new T.IcosahedronGeometry(0.047),
+    new T.MeshBasicMaterial({ color: 0xffef86 }),
+    140,
+  )
+  const pose = new T.Object3D()
+  const sparks = Array.from({ length: lights.count }, () => {
+    const x = rand(-531, -439),
+      z = rand(412, 436)
+    return { x, z, y: Math.max(0, terrainHeight(x, z)) + rand(0.6, 3.6) }
+  })
+  lights.position.set(-481, 0, 434)
+  lights.boundingSphere = new T.Sphere(V(0, 4, 0), 62)
+  b.group.add(lights)
+  updates.push((time, player) => {
+    lights.visible = hypot(player.x + 481, player.z - 434) < 120
+    if (!lights.visible) return
+    sparks.forEach(({ x, y, z }, i) => {
+      pose.position.set(x + 481 + sin(i + time), y + 0.46 * cos(time * 1.6 + i), z - 434 + cos(time + i * 6))
+      pose.scale.setScalar(0.88 + 0.78 * sin(time * 2.3 + i * 47))
+      pose.updateMatrix()
+      lights.setMatrixAt(i, pose.matrix)
+    })
+    lights.instanceMatrix.needsUpdate = true
+  })
+}
+
 export function countryside(b, updates) {
   villages(b, updates)
   for (const site of camps) tent(b, updates, { x: site.x, y: site.level, z: site.z })
   trail(b)
   groves(b)
+  waypoints(b, updates)
 }

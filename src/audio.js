@@ -11,19 +11,6 @@ export function soundscape(button) {
       output = audio.createGain()
       output.gain.value = 0.33
       output.connect(audio.destination)
-      const length = audio.sampleRate * 5
-      const buffer = audio.createBuffer(1, length, audio.sampleRate)
-      const channel = buffer.getChannelData(0)
-      let prev = 0
-      for (let i = 0; i < length; i++) {
-        prev = 0.972 * prev + 0.005 * (Math.random() * 2 - 1)
-        channel[i] = prev
-      }
-      const wind = audio.createBufferSource()
-      wind.buffer = buffer
-      wind.loop = true
-      wind.connect(output)
-      wind.start()
     }
     if (audio.state === 'suspended') audio.resume()
   }
@@ -35,7 +22,8 @@ export function soundscape(button) {
     env.connect(output)
     env.gain.setValueAtTime(0, at)
     env.gain.linearRampToValueAtTime(volume, at + 0.056)
-    env.gain.exponentialRampToValueAtTime(0.0001, at + duration)
+    env.gain.exponentialRampToValueAtTime(0.0001, at + duration - 0.01)
+    env.gain.linearRampToValueAtTime(0, at + duration)
     wave.start(at)
     wave.stop(at + duration)
   }

@@ -1,11 +1,14 @@
 import * as T from 'three'
 import { Builder, V, pi, rand, pick, cos, sin, abs, timber, brick, unlit, paint, stone } from './art.js'
-import { atmosphere, waterfall } from './atmosphere.js'
-import { islands, bridges, collisionMap } from './land.js'
+import { atmosphere } from './atmosphere.js'
+import { islands, bridges, collisionMap, indexWalls } from './land.js'
+import { bounds } from './bounds.js'
+import { forest, growForest } from './forest.js'
 import { cherry, gate, house, lantern, pine, post, roof } from './scenery.js'
 import { bridge, cottage, castle } from './architecture.js'
 import { decorate } from './details.js'
-import { terrainMesh, snowOffset, terrainHeight } from './terrain.js'
+import { waterfalls } from './waterfalls.js'
+import { terrainMesh, snowOffset } from './terrain.js'
 import { countryside } from './countryside.js'
 
 function island(b, land) {
@@ -86,19 +89,6 @@ function cliff(b, x, z, w, h, snow = false) {
     )
     if (snow) b.rock(cx, y * 0.78, cz, w * 0.29, y * 0.39, w * 0.27, 0xcddeff)
   }
-}
-function falls(b, updates, x, z, y, h, w) {
-  b.rock(x, y + h * 0.39, z - 8, w * 2, h * 1.36, 11, 0x43536b)
-  b.box(x, y + h * 0.46, z - 3, w + 0.78, h * 1.08, 5.5, 0x3c4863)
-  b.rock(x, y + h - 0.72, z - 2, w * 1.6, 2.1, 4, 0x2e6162)
-  for (const s of [-1, 1]) {
-    for (let i = 0; i < 7; i++) {
-      const px = x + (w * 0.5 + rand(0.9, 4)) * s,
-        py = h * rand(0.65, 1.09)
-      b.rock(px, y + py * 0.36, z - 4.3, rand(1, 4), py * 1.34, rand(2, 6), 0x445270)
-    }
-  }
-  updates.push(waterfall(b.group, x, z, y, h, w))
 }
 function boat(b, x, z, s, boats) {
   const craft = new T.Group()
@@ -254,71 +244,47 @@ export function makeWorld() {
     cherry(b, x, 3.6, z, rand(1.07, 1.68))
   }
   for (let x of [-100, -88, -75]) {
-    falls(b, updates, x, -43, 0, rand(20, 30), rand(5.4, 8.2))
-    b.block(x, -47, 13, 11, 50)
     post(b, x + 4, 3.6, -20)
   }
   gate(b, -88, 3.6, -12)
-  for (let i = 0; i < 20; i++) {
-    cliff(b, -390 + i * 42, -370, rand(57, 88), rand(21, 72), true)
-    cliff(b, -390 + i * 42, 352, rand(47, 83), rand(26, 86))
+  for (let x = bounds.west; x <= bounds.east + 24; x += 42) {
+    cliff(b, x, bounds.north - 58, rand(57, 88), rand(18, 49), true)
+    cliff(b, x, bounds.south + 49, rand(47, 83), rand(26, 86))
   }
-  for (let i = 0; i < 16; i++) {
-    cliff(b, -432, -300 + i * 42, rand(46, 74), rand(23, 76))
-    cliff(b, 456, -300 + i * 42, rand(51, 79), rand(31, 90), i < 8)
+  for (let z = bounds.north; z <= bounds.south + 24; z += 42) {
+    cliff(b, bounds.west - 48, z, rand(46, 74), rand(23, 76), z < -300)
+    cliff(b, bounds.east + 48, z, rand(51, 79), rand(31, 90), z < -200)
   }
   for (let s of [-1, 1]) {
-    cliff(b, s * 49, -54, 24, 33)
-    falls(b, updates, s * 48, -34, 0, 31, 5.1)
     updates.push(boat(b, s * 18, 34, 1.08, boats))
     updates.push(boat(b, s * 54, 12, 1.24, boats))
   }
   decorate(b, snow)
   snow.finish()
   for (const span of bridges.slice(4)) bridge(b, span)
-  updates.push(terrainMesh(scene))
-  for (const [x, z, w] of [
-    [-158, -242, 33],
-    [-265, -92, 9],
-  ]) {
-    for (const s of [-1, 1]) {
-      for (let i = 0; i < 6; i++) {
-        const px = x + s * (w * 0.62 + i * 5)
-        const h = rand(15, 27) * (1 - i * 0.122)
-        b.rock(
-          px,
-          h * 0.25,
-          z - 5,
-          rand(11, 22),
-          h * 1.34,
-          rand(13, 21),
-          pick([0x485067, 0x435767, 0x534963]),
-        )
-        for (let k = 0; k < 5; k++) {
-          const tx = px + s * rand(4, 19),
-            tz = z - rand(4, 17),
-            ty = terrainHeight(tx, tz)
-          if (ty > 1) pine(b, tx, ty - 0.47, tz, rand(0.72, 1.52), false)
-        }
-      }
+  const grain = paint(256, 256, (c, w, h) => {
+    c.fillStyle = '#f1f1eb'
+    c.fillRect(0, 0, w, h)
+    for (let i = 0; i < 12500; i++) {
+      c.fillStyle = i % 2 ? '#413b541e' : '#ffffff80'
+      c.fillRect(rand(0, w), rand(0, h), rand(1, 4), rand(1, 2))
     }
-  }
-  for (const [x, z, h, w] of [
-    [-171, -239, 28, 8],
-    [-158, -240, 37, 10],
-    [-143, -241, 25, 6],
-    [-265, -89, 22, 8],
-  ]) {
-    falls(b, updates, x, z, 0, h, w)
-    b.block(x, z - 4, w + 6, 10, h)
-  }
+  })
+  const trees = growForest()
+  updates.push(terrainMesh(scene, grain, trees), forest(b, trees))
+  updates.push(waterfalls(b))
   for (const [x, z] of [
     [108, 170],
     [-248, -17],
+    [545, -436],
+    [-503, 411],
+    [-294, -420],
+    [360, 424],
   ])
     updates.push(boat(b, x, z, 1.13, boats))
   countryside(b, updates)
   b.finish()
+  indexWalls(walls)
   return {
     scene,
     walls,

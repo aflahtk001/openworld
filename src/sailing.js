@@ -2,6 +2,7 @@ import * as T from 'three'
 import { abs, clamp, cos, sin, pi, hypot } from './art.js'
 import { islands, bridges, ground, blocked } from './land.js'
 import { bounds, terrainHeight } from './terrain.js'
+import { waterLevel } from './headwaters.js'
 
 const boundaries = [...islands, ...bridges.map((b) => (b.across ? { x: b.x, z: b.z, w: b.d, d: b.w } : b))]
 export function inBounds(x, z, margin = 0) {
@@ -146,13 +147,14 @@ export function sailing(world, hero, player) {
     if (vessel) {
       syncPlayerToSeat()
     }
+    const level = vessel ? 0 : waterLevel(player.x, player.z)
     wake.forEach((ring, i) => {
-      ring.visible = !!vessel || player.y < 0
+      ring.visible = !!vessel || player.y < level
       if (!ring.visible) return
       const phase = (t * 0.64 + i * 0.25) % 1
       const wx = vessel ? vessel.position.x : player.x
       const wz = vessel ? vessel.position.z : player.z
-      ring.position.set(wx, 0.038, wz)
+      ring.position.set(wx, level + 0.038, wz)
       const radius = vessel ? 1.1 + phase * 2 : 0.38 + phase * 0.98
       ring.scale.set(radius, vessel ? radius * 1.35 : radius, 1)
       ring.material.opacity = 0.48 * (1 - phase)
