@@ -1,4 +1,5 @@
-const ICE_SERVERS = [{ urls: 'stun:stun.l.google.com:19302' }]
+const DEFAULT_ICE_SERVERS = [{ urls: 'stun:stun.l.google.com:19302' }]
+const RETRY_MS = 3000
 
 export function computeProximityGain(distance, sameRoom, mutedOrBlocked = false) {
   if (!sameRoom || mutedOrBlocked || !Number.isFinite(distance) || distance >= 30) return 0
@@ -23,6 +24,26 @@ export function createVoice({ sendSignal, onStateChange, onPeerState } = {}) {
   let pttHeld = false
   let error = null
   let selfId = null
+  let iceServers = DEFAULT_ICE_SERVERS
+  let lastRemotes = null
+  let retryTimer = null
+
+  // Browsers keep audio suspended until the user interacts. Listeners never
+  // press the mic button, so any first interaction must unlock playback.
+  if (typeof window !== 'undefined') {
+    const unlock = () => {
+      if (!audioCtx) return
+      ensureAudioContext()
+      if (audioCtx.state === 'running') {
+        for (const type of ['pointerdown', 'keydown', 'touchstart']) window.removeEventListener(type, unlock, true)
+      }
+    }
+    for (const type of ['pointerdown', 'keydown', 'touchstart']) window.addEventListener(type, unlock, true)
+  }
+
+  function setIceServers(next) {
+    if (Array.isArray(next) && next.length) iceServers = next
+  }
 
   const peers = new Map()
   const debugGains = new Map()
@@ -173,7 +194,7 @@ export function createVoice({ sendSignal, onStateChange, onPeerState } = {}) {
     if (peer) return peer
     if (typeof RTCPeerConnection === 'undefined') return null
 
-    const pc = new RTCPeerConnection({ iceServers: ICE_SERVERS })
+    const pc = new RTCPeerConnection({ iceServers })
     peer = {
       id: peerId,
       pc,
@@ -184,14 +205,16 @@ export function createVoice({ sendSignal, onStateChange, onPeerState } = {}) {
       source: null,
       gainNode: null,
       audioEl: null,
+      sender: null,
     }
     peers.set(peerId, peer)
 
-    if (localStream) {
-      for (const track of localStream.getAudioTracks()) {
-        pc.addTrack(track, localStream)
-      }
-    }
+    // Every connection is two-way from the start. Players without a microphone
+    // simply have nothing in their sender, so they can still listen, and a
+    // microphone switched on later is attached without renegotiating.
+    const track = localStream?.getAudioTracks()[0] || null
+    const transceiver = pc.addTransceiver(track || 'audio', { direction: 'sendrecv' })
+    peer.sender = transceiver.sender
 
     pc.onicecandidate = (e) => {
       if (e.candidate) {
@@ -208,11 +231,21 @@ export function createVoice({ sendSignal, onStateChange, onPeerState } = {}) {
       const state = pc.connectionState
       onPeerState?.(peerId, { connected: state === 'connected', state })
       if (state === 'failed') {
+        console.warn('[voice] connection to', peerId, 'failed; retrying')
         closePeer(peerId)
+        scheduleRetry()
       }
     }
 
     return peer
+  }
+
+  function scheduleRetry() {
+    if (retryTimer || !selfId) return
+    retryTimer = setTimeout(() => {
+      retryTimer = null
+      if (lastRemotes) syncPeers(selfId, lastRemotes)
+    }, RETRY_MS)
   }
 
   async function initiateOffer(peer) {
@@ -223,15 +256,15 @@ export function createVoice({ sendSignal, onStateChange, onPeerState } = {}) {
       if (peer.pc.signalingState !== 'stable') return
       await peer.pc.setLocalDescription(offer)
       sendSignal?.(peer.id, { description: peer.pc.localDescription.toJSON() })
-    } catch {
-      // Ignore transient negotiation errors during rapid disconnects.
+    } catch (err) {
+      console.warn('[voice] offer failed', err)
     } finally {
       peer.makingOffer = false
     }
   }
 
   async function handleSignal(fromId, signal) {
-    if (!enabled || !fromId || !signal || typeof signal !== 'object') return
+    if (!fromId || !signal || typeof signal !== 'object') return
     const peer = getOrCreatePeer(fromId)
     if (!peer) return
 
@@ -258,8 +291,8 @@ export function createVoice({ sendSignal, onStateChange, onPeerState } = {}) {
           peer.pendingCandidates.push(signal.candidate)
         }
       }
-    } catch {
-      // Ignore malformed or stale ICE/SDP messages.
+    } catch (err) {
+      console.warn('[voice] signal error', err)
     }
   }
 
@@ -312,6 +345,8 @@ export function createVoice({ sendSignal, onStateChange, onPeerState } = {}) {
 
     enabled = true
     error = null
+    const micTrack = localStream.getAudioTracks()[0]
+    for (const peer of peers.values()) peer.sender?.replaceTrack(micTrack).catch(() => {})
     applyTrackEnabled()
     startVad()
     emitState()
@@ -320,9 +355,8 @@ export function createVoice({ sendSignal, onStateChange, onPeerState } = {}) {
 
   function disable() {
     stopVad()
-    for (const peerId of Array.from(peers.keys())) {
-      closePeer(peerId)
-    }
+    // Stop sending but keep the connections so this player can still listen.
+    for (const peer of peers.values()) peer.sender?.replaceTrack(null).catch(() => {})
     try {
       localSource?.disconnect()
     } catch {}
@@ -365,7 +399,8 @@ export function createVoice({ sendSignal, onStateChange, onPeerState } = {}) {
 
   function syncPeers(localSelfId, remotePlayersMap) {
     if (localSelfId != null) selfId = localSelfId
-    if (!enabled || !selfId) {
+    lastRemotes = remotePlayersMap
+    if (!selfId) {
       for (const peerId of Array.from(peers.keys())) {
         closePeer(peerId)
       }
@@ -377,7 +412,9 @@ export function createVoice({ sendSignal, onStateChange, onPeerState } = {}) {
       for (const [id, remote] of remotePlayersMap.entries()) {
         if (id === selfId) continue
         const ready = remote?.voice ? Boolean(remote.voice.voiceReady) : remote?.voiceReady !== false
-        if (!ready) continue
+        // Connect when either side has a microphone on. A listener with no
+        // microphone only needs a link to players who are transmitting.
+        if (!enabled && !ready) continue
         activeVoicePeers.add(id)
         if (!peers.has(id)) {
           const peer = getOrCreatePeer(id)
@@ -431,6 +468,7 @@ export function createVoice({ sendSignal, onStateChange, onPeerState } = {}) {
     setPttHeld,
     syncPeers,
     handleSignal,
+    setIceServers,
     updateProximity,
     getPeerDebugGain,
     getState: snapshotState,

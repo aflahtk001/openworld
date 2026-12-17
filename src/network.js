@@ -41,6 +41,7 @@ function normalizeMoveState(s) {
 
 export function createNetwork({
   onWelcome,
+  onFirework,
   onPlayerJoin,
   onPlayerMove,
   onPlayerLeave,
@@ -142,7 +143,25 @@ export function createNetwork({
     })
   }
 
+  let clockBase = Date.now() - performance.now()
+  let bestLatency = Infinity
+  let supportsFireworks = false
+  function calibrate(start, stamp) {
+    const end = performance.now()
+    if (Number.isFinite(stamp) && end - start <= bestLatency) {
+      bestLatency = end - start
+      clockBase = stamp - (start + end) / 2
+    }
+  }
+  function sampleClock() {
+    if (!supportsFireworks || !socket?.connected) return
+    const start = performance.now()
+    socket.timeout(3000).emit('firework:clock', (error, stamp) => {
+      if (!error) calibrate(start, stamp)
+    })
+  }
   async function emitJoin(name, avatar, progress) {
+    const start = performance.now()
     const res = await emitWithAck(
       'player:join',
       {
@@ -156,9 +175,17 @@ export function createNetwork({
       'Unable to join server.',
     )
     if (!res.ok) return res
+    // A server with fireworks always returns a snapshot, even when no batches are active.
+    supportsFireworks = Array.isArray(res.fireworks)
+    bestLatency = Infinity
+    calibrate(start, res.serverTime)
+    sampleClock()
+    setTimeout(sampleClock, 400)
+    onFirework?.({ snapshot: supportsFireworks ? res.fireworks : [], self: res.id })
     return {
       ok: true,
       id: res.id,
+      iceServers: Array.isArray(res.iceServers) ? res.iceServers : null,
       players: Array.isArray(res.players) ? res.players : [],
       boats: Array.isArray(res.boats) ? res.boats : [],
       festival: res.festival ?? null,
@@ -168,6 +195,13 @@ export function createNetwork({
   }
 
   if (socket) {
+    socket.on('firework:update', (change) => onFirework?.(change))
+    setInterval(() => {
+      if (joined) {
+        bestLatency = Math.min(250, bestLatency + 10)
+        sampleClock()
+      }
+    }, 20000)
     socket.on('connect', async () => {
       setStatus('connected')
       if (hasJoinedOnce && joinedName && !joinInFlight) {
@@ -178,6 +212,7 @@ export function createNetwork({
           lastSent = null
           onWelcome?.({
             id: res.id,
+            iceServers: res.iceServers,
             players: res.players,
             boats: res.boats,
             festival: res.festival,
@@ -490,6 +525,13 @@ export function createNetwork({
 
   return {
     sessionId,
+    serverNow: () => clockBase + performance.now(),
+    async changeFirework(request) {
+      if (!joined || !socket?.connected) return { ok: false, error: 'Waiting for the server to reconnect.' }
+      if (!supportsFireworks)
+        return { ok: false, error: 'This server needs an update for fireworks. Try Explore Solo for now.' }
+      return emitWithAck('firework:change', request, 'Could not update fireworks.')
+    },
     join,
     sendMove,
     syncProgress,

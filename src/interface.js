@@ -4,6 +4,7 @@ import { basins, waterLevel } from './headwaters.js'
 import { pi, clamp } from './art.js'
 import { valley } from './bounds.js'
 import { trailheads } from './frontier.js'
+import { heath } from './north.js'
 
 const $ = (id) => document.getElementById(id)
 const USERNAME_KEY = 'lanterns-username-v1'
@@ -281,10 +282,11 @@ function terrainChart(walls) {
       } else {
         const frost = Math.max(winter(x, z), clamp((h - 18) / 65, 0, 1))
         const contour = h > 14 && h % 8 < 0.92 ? 15 : 0
+        const grass = heath(x, z, h)
         const shade = light + grain - contour + (h < 0.62 ? 41 : 0)
-        data[k] = 99 + shade + frost * 86
-        data[k + 1] = 139 + shade + frost * 65
-        data[k + 2] = 104 + shade + frost * 113
+        data[k] = 99 + shade + frost * 86 + grass * 17
+        data[k + 1] = 139 + shade + frost * 65 - grass * 37
+        data[k + 2] = 104 + shade + frost * 113 - grass * 105
       }
       data[k + 3] = 255
     }
@@ -319,7 +321,8 @@ function terrainChart(walls) {
     c.fillStyle = '#e5b378'
     c.fillRect(b.x - w / 2, b.z - d / 2, w, d)
   }
-  for (const { x, z, w, d, building } of walls) {
+  const canopy = { spruce: '#205866ac', pine: '#22554cac', larch: '#d78b23c2', birch: '#89a4b2bd' }
+  for (const { x, z, w, d, building, kind } of walls) {
     if (building) {
       c.fillStyle = '#754b43'
       c.fillRect(x - w, z - d, w * 2, d * 2)
@@ -328,8 +331,15 @@ function terrainChart(walls) {
       c.strokeRect(x - w, z - d, w * 2, d * 2)
     } else if (w < 1.2) {
       if (x < valley.west || x > valley.east || z < valley.north || z > valley.south) {
-        c.fillStyle = z < valley.north ? '#285e7055' : x < valley.west && z < 180 ? '#ab50277a' : '#1951357a'
-        c.fillRect(x - 2, z - 2, 4, 4)
+        if (z < valley.north) {
+          c.fillStyle = canopy[kind] ?? '#285e7055'
+          c.beginPath()
+          c.arc(x, z, 1.2 + w * 5.5, 0, pi * 2)
+          c.fill()
+        } else {
+          c.fillStyle = x < valley.west && z < 180 ? '#ab50277a' : '#1951357a'
+          c.fillRect(x - 2, z - 2, 4, 4)
+        }
         continue
       }
       c.fillStyle = x < -174 ? '#b46134' : Math.abs(x) < 50 && z > -57 && z < 83 ? '#ecabc2' : '#144c45aa'

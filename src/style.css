@@ -54,6 +54,14 @@ body {
     linear-gradient(180deg, #09092170, transparent 19%, transparent 76%, #05082199),
     radial-gradient(ellipse at 50% 48%, transparent 51%, #1508293b);
 }
+#veil::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: radial-gradient(ellipse, transparent 36%, #72081782 80%, #2e0007 100%);
+  opacity: var(--dread, 0);
+  transition: opacity 240ms linear;
+}
 #hud {
   pointer-events: none;
   text-shadow:

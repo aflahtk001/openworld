@@ -241,7 +241,7 @@ export function atmosphere(scene) {
     const altitude = clamp((player.y - 14) / 72, 0, 1)
     const rural = clamp((Math.hypot(player.x, player.z) - 55) / 80, 0, 1)
     sky.material.uniforms.winter.value = snow
-    const haze = 0.0073 - 0.0037 * rural + 0.0021 * snow + 0.0033 * night
+    const haze = 0.0073 - 0.0037 * rural + 0.0021 * snow + 0.00045 * night
     scene.fog.density = T.MathUtils.lerp(haze, 0.00205, altitude)
     water.material.uniforms.range.value = 1.65 / scene.fog.density
     water.material.uniforms.time.value = time

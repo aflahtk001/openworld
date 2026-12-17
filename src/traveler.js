@@ -268,14 +268,22 @@ export function traveler(options = {}) {
   let stride = 0
   let prevEmote = null
   let emoteTime = 0
-  function update(t, dt, speed = 0, jumping = false, swimming = false, emote = null) {
+  function update(t, dt, speed = 0, jumping = false, swimming = false, emote = null, footstep = null) {
     if (emote !== prevEmote) {
       prevEmote = emote
       emoteTime = 0
     }
     if (emote) emoteTime += dt
 
-    stride += dt * (speed * 1.58 + 2.3)
+    // In the cave the gait and the sound share one clock. A foot comes down
+    // at each extreme of the leg swing, half a cycle apart.
+    if (footstep) {
+      const contact = Math.floor(stride / Math.PI + 0.5)
+      if (!jumping && !swimming && speed > 0.15) {
+        stride += dt * Math.PI * Math.min(speed * 0.55, 0.65 + 0.29 * speed)
+        if (Math.floor(stride / Math.PI + 0.5) !== contact) footstep(speed, contact % 2 ? -1 : 1)
+      }
+    } else stride += dt * (speed * 1.58 + 2.3)
     const run = Math.min(speed / 5, 1)
     const activeEmote = jumping || swimming ? null : emote
     const danceBoost = activeEmote === 'dance' ? 0.45 : 0

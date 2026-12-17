@@ -4,7 +4,7 @@
   "version": "1.0.0",
   "type": "module",
   "scripts": {
-    "dev": "node build.mjs && node server.js",
+    "dev": "node build.mjs && node --watch server.js",
     "start": "node server.js",
     "build": "node build.mjs"
   },

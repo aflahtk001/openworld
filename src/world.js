@@ -4,6 +4,8 @@ import { atmosphere } from './atmosphere.js'
 import { islands, bridges, collisionMap, indexWalls } from './land.js'
 import { bounds } from './bounds.js'
 import { forest, growForest } from './forest.js'
+import { coniferTexture } from './conifers.js'
+import { caveEntrance } from './cave.js'
 import { cherry, gate, house, lantern, pine, post, roof } from './scenery.js'
 import { bridge, cottage, castle } from './architecture.js'
 import { decorate } from './details.js'
@@ -271,7 +273,7 @@ export function makeWorld() {
     }
   })
   const trees = growForest()
-  updates.push(terrainMesh(scene, grain, trees), forest(b, trees))
+  updates.push(terrainMesh(scene, grain, trees), forest(b, trees, coniferTexture()))
   updates.push(waterfalls(b))
   for (const [x, z] of [
     [108, 170],
@@ -283,6 +285,7 @@ export function makeWorld() {
   ])
     updates.push(boat(b, x, z, 1.13, boats))
   countryside(b, updates)
+  caveEntrance(b)
   b.finish()
   indexWalls(walls)
   return {

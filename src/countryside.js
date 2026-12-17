@@ -21,8 +21,9 @@ import { gate, pine, lantern, post } from './scenery.js'
 import { tuft } from './details.js'
 import { terrainHeight, settlements, cottages, camps, roadDistance, summit, winter } from './terrain.js'
 import { islands } from './land.js'
-import { valley } from './bounds.js'
-import { lodges, trails } from './frontier.js'
+import { bounds, valley } from './bounds.js'
+import { lodges, trails, shelter, outposts, trailheads, caveMouth } from './frontier.js'
+import { generator, heath, noise, woodland, snowWoods } from './north.js'
 
 const bark = 0x522f2c,
   cream = 0xffdd9b,
@@ -563,6 +564,129 @@ function groves(b) {
       }
   }
 }
+// An open-front glass shelter with a clear central aisle.
+function glassShelter(b) {
+  const { x, z, level: y } = shelter
+  const frame = 0x192635,
+    cedar = 0xc57841,
+    warm = 0xffcb76
+  const glass = new T.MeshLambertMaterial({
+    color: 0x8cdde8,
+    transparent: true,
+    opacity: 0.28,
+    depthWrite: false,
+  })
+  const pane = (px, pz, w, d) => {
+    b.box(px, y + 2.18, pz, w, 4.36, d, 0xffffff, glass)
+    b.block(px, pz, w, d, y + 4.8, true)
+  }
+  b.box(x, y - 0.11, z + 0.7, 18, 0.28, 12, cedar, timber)
+  b.box(x, y + 4.62, z + 0.4, 19, 0.38, 12, frame)
+  b.box(x, y + 4.88, z + 0.4, 18.9, 0.19, 11.9, 0xe1f2ff)
+  b.box(x, y + 4.36, z + 0.4, 18.45, 0.15, 11.65, cedar, timber)
+  b.box(x, y + 4.27, z + 5.84, 17.85, 0.07, 0.09, warm, unlit)
+  pane(x, z - 4.31, 16, 0.12)
+  for (let i = -4; i <= 4; i++) b.box(x + i * 2, y + 2.18, z - 4.31, 0.16, 4.36, 0.17, frame)
+  for (const s of [-1, 1]) {
+    const edge = x + s * 8
+    pane(edge, z, 0.12, 8.6)
+    for (let j = -2; j <= 2; j++) b.box(edge, y + 2.18, z + j * 2.15, 0.2, 4.36, 0.2, frame)
+    pane(x + s * 4.97, z + 4.3, 6.12, 0.12)
+    for (let j = 0; j < 4; j++) b.box(x + s * (1.93 + j * 2), y + 2.18, z + 4.3, 0.15, 4.36, 0.21, frame)
+    for (let j = 0; j < 7; j++)
+      b.box(x + s * (7.8 - j * 0.31), y + 2.18, z + 4.54, 0.14, 4.36, 0.3, cedar, timber)
+    const seat = x + s * 5
+    b.box(seat, y + 0.48, z, 1.52, 0.86, 4.84, 0x8e4434)
+    b.box(seat + s * 0.57, y + 1.05, z, 0.39, 0.74, 4.85, 0xcd6437)
+    b.block(seat, z, 1.52, 4.84, y + 1.4)
+    for (let j = -1; j <= 1; j++) b.box(seat, y + 0.94, z + j * 1.59, 1.2, 0.19, 1.53, 0xeabd82)
+    b.tube(seat, y + 3.75, z, 0.024, 0.024, 1.1, frame)
+    b.tube(seat, y + 3.03, z, 0.21, 0.56, 0.41, warm, 10, unlit)
+    b.glow(seat, y + 2.87, z, 3.8, 0xff922d)
+    for (const dz of [7, 14, 21]) {
+      const px = x + s * 3.25,
+        pz = z + dz,
+        py = terrainHeight(px, pz)
+      b.box(px, py + 0.42, pz, 0.25, 0.88, 0.25, frame)
+      b.box(px, py + 0.78, pz, 0.28, 0.14, 0.28, warm, unlit)
+      b.glow(px, py + 0.78, pz, 1.7)
+    }
+  }
+  b.box(x, y + 2.42, z - 3.91, 4.68, 5.1, 0.83, 0x626575, brick)
+  b.box(x, y + 1.05, z - 3.44, 3.52, 1.56, 0.19, frame)
+  b.box(x, y + 5.42, z - 3.96, 1.02, 1.35, 0.96, frame)
+  b.block(x, z - 3.8, 4.68, 1.25, y + 5)
+  for (let i = -6; i <= 6; i++) {
+    const h = 0.44 + 0.49 * abs(cos(2.5 * i))
+    b.tube(x + i * 0.224, y + 0.31 + h / 2, z - 3.31, 0.023, 0.22, h, i % 2 ? 0xff7925 : warm, 6, unlit)
+  }
+  b.glow(x, y + 0.97, z - 3.1, 5.2, 0xff6817)
+  b.card(x, y + 0.051, z - 2, 7, 6, 0xff8521, pool, 0, -pi / 2)
+}
+
+function northernGround(b) {
+  // Tufts favour thawed patches. Higher up the same pockets hold scree.
+  const clearings = [shelter, caveMouth, ...lodges, ...outposts]
+  // Low forked shoots poke through the banks between the taller trunks.
+  const random = generator(5421)
+  for (const [cx, cz, w, d] of snowWoods) {
+    for (let i = 0; i < (w * d) / 2; i++) {
+      const x = cx + (random() * 2 - 1) * w,
+        z = cz + (random() * 2 - 1) * d
+      const edge = roadDistance(x, z)
+      if (edge < 1.85 || edge > 3.15 || random() > woodland(x, z)) continue
+      const y = terrainHeight(x, z)
+      if (y < 1 || clearings.some((p) => hypot(x - p.x, z - p.z) < p.radius)) continue
+      const base = V(x, y - 0.18, z),
+        size = 0.34 + random() * 0.6
+      for (let j = 0; j < 7; j++) {
+        const a = random() * 2 * pi,
+          r = (0.25 + random() * 0.56) * size
+        const tip = V(x + r * sin(a), y + size * (0.58 + random() * 0.6), z + r * cos(a))
+        b.beam(base, tip, 0.023, 0x554853, 0.008, 3)
+        const fork = base.clone().lerp(tip, 0.62)
+        const end = tip.clone().add(V(0.23 * cos(a), -0.09, -0.23 * sin(a)))
+        b.beam(fork, end, 0.016, j % 3 ? 0x63585c : 0xc2dfed, 0.006, 3)
+      }
+    }
+  }
+  const blade = new T.ConeGeometry(0.068, 1, 3)
+  for (let i = 0; i < 4200; i++) {
+    const x = rand(bounds.west, bounds.east),
+      z = rand(bounds.north, valley.north)
+    const y = terrainHeight(x, z)
+    if (y < 0.5 || roadDistance(x, z) < 3.9 || clearings.some((p) => hypot(x - p.x, z - p.z) < p.radius))
+      continue
+    if (heath(x, z, y) > 0.26 || (y < 9 && noise(x, z, 16) > 0.68)) {
+      for (let j = 0; j < 14; j++) {
+        const a = rand(0, pi * 2),
+          r = rand(0.16, 1.58)
+        const px = x + r * sin(a),
+          pz = z + r * cos(a),
+          h = rand(0.28, 0.82)
+        b.piece(
+          blade,
+          solid,
+          pick([0xd8ab57, 0xffda85, 0x9e793a]),
+          px,
+          terrainHeight(px, pz) + h * 0.36,
+          pz,
+          1,
+          h,
+          1,
+          0.44,
+          a,
+          0,
+        )
+      }
+    } else if (y > 24 || rand() < 0.075) {
+      const size = rand(0.5, y > 24 ? 3.8 : 1.7)
+      b.rock(x, y - 0.12, z, size * 1.27, size, size * 0.94, 0x525e72)
+      b.rock(x, y + 0.23 * size, z, size * 1.14, size * 0.44, size * 0.88, 0xd6e6ee)
+    }
+  }
+}
+
 function waypoints(b, updates) {
   windmill(b, updates, 558, 9, 457)
   cart(b, 566, 9, 460)
@@ -589,10 +713,17 @@ function waypoints(b, updates) {
         [x, z] = path[i]
       const distance = hypot(x - a, z - c)
       while (next <= distance) {
-        const px = a + ((x - a) * next - side * (z - c) * 3.04) / distance
-        const pz = c + ((z - c) * next + side * (x - a) * 3.04) / distance
+        const u = a + ((x - a) * next) / distance,
+          v = c + ((z - c) * next) / distance
+        const verge = 3.04 - 1.47 * woodland(u, v)
+        const px = u - (side * (z - c) * verge) / distance
+        const pz = v + (side * (x - a) * verge) / distance
         const y = terrainHeight(px, pz)
-        if (y > 0.6 && roadDistance(px, pz) > 2.4) {
+        const arrival =
+          pz < valley.north &&
+          (trailheads.some((p) => hypot(px - p.x, pz - p.z) < 6) ||
+            hypot(px - caveMouth.x, pz - caveMouth.z) < 9)
+        if (y > 0.6 && !arrival && roadDistance(px, pz) > verge * 0.8) {
           if (side > 0) post(b, px, y, pz, 0.84)
           else {
             for (let k = 0; k < 4; k++) {
@@ -641,4 +772,6 @@ export function countryside(b, updates) {
   trail(b)
   groves(b)
   waypoints(b, updates)
+  glassShelter(b)
+  northernGround(b)
 }

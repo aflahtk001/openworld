@@ -1,8 +1,13 @@
 // Trail junctions and landmarks use world coordinates, shared by the atlas,
 // the walking surface and the forest clearings.
+const overlook = { x: 313, z: -499 }
+export const caveMouth = { name: 'Horror Cave', x: -335, z: -542, level: 18, radius: 10 }
 export const trailheads = [
+  { name: caveMouth.name, x: caveMouth.x, z: -529, pitch: 0.018 },
   { name: 'Aurora Pines', x: 174, z: -370 },
   { name: 'Frostpine Lodge', x: -560, z: -430 },
+  { name: 'Silver Plain', x: -124, z: -424, pitch: 0.012 },
+  { name: 'Larch Pass', ...overlook, heading: 2.42, pitch: 0.335 },
   { name: 'Starlit Tarn', x: 542, z: -408 },
   { name: 'Copperwood', x: -584, z: -94 },
   { name: 'Fern Hollow', x: 598, z: 204 },
@@ -44,7 +49,11 @@ export const outposts = [
   { x: 396, z: 412, level: 4, radius: 7 },
   { x: 633, z: 296, level: 7, radius: 7 },
 ]
+export const shelter = { x: -124, z: -459, level: 5, radius: 13 }
 export const landmarks = [
+  caveMouth,
+  shelter,
+  { ...overlook, level: 39, radius: 5 },
   { x: 76, z: 454, level: 30, radius: 16 },
   { x: 558, z: 457, level: 9, radius: 12 },
   { x: -584, z: -104, level: 7, radius: 9 },
@@ -81,10 +90,10 @@ function trail(points, junctions) {
 const routes = [
   // The high road, the tarn circuits and two approaches from the valley.
   [[127,-210],[134,-246],[165,-265],[146,-306],[174,-344],[174,-370]],
-  [[174,-370],[174,-402],[183,-419],[181,-445],[219,-474],[213,-501]],
+  [[174,-370],[174,-382],[169,-395],[180,-409],[175,-426],[185,-446],[219,-474],[213,-501]],
   [[213,-501],[170,-538],[99,-532],[79,-476],[52,-450],[37,-450],[1,-450],[-18,-450],[-79,-389],[-161,-398],[-217,-369],[-282,-377],[-322,-355],[-395,-389]],
   [[-395,-389],[-466,-411],[-517,-396],[-560,-430]],
-  [[-560,-430],[-662,-402],[-710,-474],[-649,-545],[-561,-522],[-483,-554],[-383,-508],[-292,-546],[-175,-519],[-117,-482],[-161,-398]],
+  [[-560,-430],[-662,-402],[-710,-474],[-649,-545],[-561,-522],[-483,-554],[-383,-508],[-335,-529],[-292,-546],[-175,-519],[-117,-482],[-161,-398]],
   [[-317,-133],[-325,-184],[-369,-248],[-343,-298],[-395,-389]],
   [[-343,-298],[-281,-314],[-218,-300],[-165,-335],[-102,-312],[-79,-389]],
   [[174,-370],[236,-375],[292,-347],[341,-390],[412,-371],[469,-395],[542,-408]],
@@ -120,6 +129,14 @@ const routes = [
   [[598,204],[566,152],[523,128],[520,84],[520,32],[500,-17],[538,-74],[554,-192]],
   [[520,32],[596,6],[664,27],[735,-53],[739,-177],[693,-210],[594,-249]],
   [[331,-22],[406,5],[458,-42],[500,-17]],
+  // Silver Plain, the pass and the short spur to the overlook.
+  [[-161,-398],[-146,-414],[-124,-424]],
+  [[-79,-389],[-94,-411],[-124,-424]],
+  [[-124,-424],[-124,-451]],
+  [[273,-453],[255,-479],[273,-504],[303,-522]],
+  [[303,-522],[332,-511],[362,-491]],
+  [[303,-522],[overlook.x,overlook.z]],
+  [[-335,-529],[caveMouth.x,caveMouth.z]],
 ]
 const junctions = new Set(routes.flatMap((path) => [path[0].join(), path.at(-1).join()]))
 export const trails = routes.map((path) => trail(path, junctions))

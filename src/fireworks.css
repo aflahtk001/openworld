@@ -1,0 +1,229 @@
+#bag {
+  width: min(440px, 94vw);
+  --number-width: 114px;
+  max-height: 92dvh;
+  border: 1px solid #f5c88188;
+  border-radius: 22px;
+  color: #fff4d8;
+  background: radial-gradient(ellipse at top left, #373054, #101833 65%);
+  padding: 24px;
+  touch-action: pan-y;
+  box-shadow: 0 16px 70px #060816aa;
+}
+#bag::backdrop {
+  background: #070a2077;
+  backdrop-filter: blur(4px);
+}
+#bag .close {
+  position: absolute;
+  right: 16px;
+  top: 16px;
+  font-size: 24px;
+}
+#bag small {
+  letter-spacing: 0.18em;
+  color: var(--gold);
+  font-size: 11px;
+}
+#bag h2 {
+  font: 24px Cinzel;
+  margin: 0 0 4px;
+}
+#setup,
+#bag label {
+  display: grid;
+  gap: 6px;
+  min-width: 0;
+}
+#setup {
+  grid-template-columns: 100%;
+  gap: 12px;
+  font-size: 14px;
+}
+#bag label {
+  color: #ffdfac;
+}
+#bag input:not([type=checkbox]),
+#bag textarea,
+#bag select,
+#bag button:not(.close),
+#fuse {
+  font:
+    16px Nunito,
+    sans-serif;
+  color: white;
+  background: #0d142f;
+  border: 1px solid #ffe4ae55;
+  padding: 9px;
+  border-radius: 10px;
+  min-width: 0;
+}
+#bag input:not([type=checkbox]),
+#bag select {
+  width: 100%;
+  height: 42px;
+  color-scheme: dark;
+}
+#bag .messageField {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: 6px;
+  align-items: baseline;
+}
+#messageLimit {
+  color: #c1c9e3;
+  font-size: 12px;
+}
+#bag textarea {
+  grid-column: 1 / -1;
+  line-height: 1.35;
+  resize: vertical;
+  user-select: text;
+  color-scheme: dark;
+}
+#bag :is(textarea, input, select):focus-visible {
+  outline: 2px solid var(--gold);
+  outline-offset: 1px;
+}
+#bag .pair,
+#bag .launchFields {
+  display: grid;
+  grid-template-columns: 1fr 44px var(--number-width);
+  gap: 10px;
+  align-items: end;
+}
+#bag .launchFields {
+  grid-template-columns: 1fr;
+}
+#bag .launchFields:has(#delayRow:not([hidden])),
+#bag .pair:has(#tint[hidden]) {
+  grid-template-columns: 1fr var(--number-width);
+}
+#bag .finaleOption {
+  display: grid;
+  grid-template-columns: auto 1fr var(--number-width);
+  gap: 2px 10px;
+  align-items: center;
+  padding: 12px 0;
+  border-block: 1px solid #ffe4ae30;
+}
+#showMultiple {
+  margin: 0;
+  width: 18px;
+  height: 18px;
+  accent-color: var(--gold);
+}
+#showMultiple,
+#bag label[for=showMultiple] {
+  cursor: pointer;
+}
+#bag .finaleCount {
+  grid-column: 3;
+  grid-row: 1 / 3;
+}
+#bag .finaleOption:has(#showMultiple:not(:checked)) .finaleCount {
+  opacity: 0.55;
+}
+#finaleHint {
+  grid-column: 2;
+  align-self: start;
+}
+#bag #tint {
+  padding: 3px;
+  cursor: pointer;
+}
+#bag p {
+  color: #c1c9e3;
+  font-size: 13px;
+}
+#bag #bagError {
+  color: #ffab9b;
+}
+#bagError:empty,
+#pending:empty {
+  display: none;
+}
+#setup #placeBatch {
+  background: #ffda93;
+  color: #1d1931;
+  font-weight: bold;
+}
+#bag button:hover,
+#fuse:hover {
+  filter: brightness(1.23);
+}
+#pending > div {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  margin-top: 8px;
+}
+#pending span {
+  flex: 1;
+  overflow-wrap: anywhere;
+  white-space: pre-line;
+}
+#fuse {
+  position: absolute;
+  top: 24%;
+  left: 50%;
+  transform: translateX(-50%);
+  font-size: 13px;
+  color: var(--gold);
+  white-space: nowrap;
+  max-width: 94vw;
+}
+@media (max-width: 450px), (max-height: 640px) {
+  #bag {
+    padding: 16px;
+    --number-width: 110px;
+  }
+  #setup {
+    gap: 9px;
+  }
+  #bag .pair {
+    gap: 6px;
+  }
+  #bag h2 {
+    font-size: 21px;
+  }
+  #bag .close {
+    top: 10px;
+    right: 10px;
+  }
+}
+@media (max-width: 390px) {
+  #bag .pair {
+    grid-template-columns: 1fr 36px 100px;
+  }
+  #bag .finaleOption {
+    grid-template-columns: auto 1fr;
+  }
+  #bag .finaleCount {
+    grid-column: 1 / -1;
+    grid-row: auto;
+    grid-template-columns: 1fr var(--number-width);
+    align-items: center;
+    margin-top: 6px;
+  }
+}
+#hud.watchingFireworks #chatDock:not(:focus-within),
+#hud.watchingFireworks #emoteBar {
+  visibility: hidden;
+}
+#spectatorSky {
+  position: fixed;
+  inset: 17% 3% auto;
+  z-index: 12;
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 6px;
+  pointer-events: none;
+}
+#spectatorSky canvas {
+  width: min(300px, 86vw);
+  border-radius: 18px;
+  background: radial-gradient(ellipse, #111637ed, #13183baa 70%, transparent);
+  filter: drop-shadow(0 1px 5px #100e2b);
+}

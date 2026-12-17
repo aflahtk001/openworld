@@ -88,6 +88,14 @@
   color: #ecfffb;
   background: #10353af5;
 }
+.atlas .wilderness[data-place='Horror Cave'] {
+  color: #ffe6cf;
+  background: #421b28;
+  border-color: #ff9382;
+  max-width: none;
+  white-space: nowrap;
+  transform: translate(-50%, -80%);
+}
 .atlas:not(.valley)
   .pin:is(
     [data-place='Briar Glen'],
@@ -117,6 +125,12 @@
   transform: translate(-50%, -50%);
 }
 @container (width < 500px) {
+  .atlas .wilderness[data-place='Horror Cave'] {
+    transform: translate(-50%, -88%);
+  }
+  .atlas .wilderness[data-place='Frostpine Lodge'] {
+    transform: translate(-50%, -38%);
+  }
   .atlas.valley .map-zoom {
     top: 4px;
     padding: 3px 8px;
@@ -136,6 +150,15 @@
     font-size: 9px;
     transform: translate(-50%, -50%);
     white-space: normal;
+  }
+  .atlas .pin[data-place='Silver Plain'] {
+    transform: translate(-70%, -50%);
+  }
+  .atlas .pin[data-place='Larch Pass'] {
+    transform: translate(-78%, -65%);
+  }
+  .atlas .pin[data-place='Aurora Pines'] {
+    transform: translate(-50%, -32%);
   }
 }
 .atlas .pin.chosen {

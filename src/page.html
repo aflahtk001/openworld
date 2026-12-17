@@ -74,6 +74,9 @@
               <span class="status-dot" data-status="disconnected"></span>
               <span id="onlineCount">0 online</span>
             </button>
+            <button id="bagButton" title="Firecracker bag (B)" aria-label="Firecracker bag" aria-haspopup="dialog">
+              <svg viewBox="0 0 24 24"><path d="M5 8h14l2 13H3zM8 10V6a4 4 0 0 1 8 0v4M12 12v6m-3-3h6m-5-2 4 4m-4 0 4-4"/></svg>
+            </button>
             <button id="mapButton" title="World map (M)" aria-label="World map">
               <svg viewBox="0 0 24 24">
                 <path d="m2 5 7-2.5 6 2.5 7-2v16l-7 2-6-2.5L2 21zm7-2.5v16m6-13.5v16" />
@@ -116,6 +119,7 @@
           ><span><kbd>Shift</kbd>Run</span><span><kbd>Space</kbd>Jump</span>
         </div>
         <button id="use" hidden></button>
+        <button id="fuse" hidden title="Manage firecrackers"></button>
         <div id="notice" role="status"></div>
         <div id="worldEventBanner" hidden role="status" aria-live="polite"></div>
         <aside id="chatDock" aria-label="Traveler chat">
@@ -260,6 +264,47 @@
         <div>Lighting the valley…</div>
       </div>
     </main>
+    <div id="spectatorSky"></div>
+    <dialog id="bag" aria-labelledby="bagTitle">
+      <form id="setup">
+        <button type="button" class="close" aria-label="Close bag">&times;</button>
+        <small>TRAVELER'S BAG</small>
+        <h2 id="bagTitle">Name fireworks</h2>
+        <div class="messageField">
+          <label for="skyName">Sky message</label>
+          <span id="messageLimit">4 lines · 24 characters each</span>
+          <textarea id="skyName" required rows="4" aria-describedby="messageLimit" placeholder="Press Enter for a new line" autocomplete="off" autofocus></textarea>
+        </div>
+        <div class="pair">
+          <label>Color<select id="ink">
+            <option value="#ffbf50">Original gold</option><option value="rainbow">Multicolor</option>
+            <option value="#ff476b">Rose</option><option value="#38ccff">Sky blue</option>
+            <option value="#41ffac">Jade</option><option value="#ba83ff">Violet</option>
+            <option value="custom">Custom</option>
+          </select></label>
+          <input id="tint" type="color" aria-label="Custom color" value="#ffbf50"/>
+          <label>Rockets (1–10)<input id="quantity" type="number" inputmode="numeric" min="1" max="10" value="1" required /></label>
+        </div>
+        <div class="launchFields">
+          <label>Launch<select id="timing">
+            <option value="delay">Countdown</option><option value="ist">Indian Standard Time (IST)</option>
+            <option value="manual">Light by hand</option>
+          </select></label>
+          <label id="delayRow">Seconds<input id="delay" type="number" min="1" max="86400" required value="5"/></label>
+        </div>
+        <label id="istRow" hidden>Date and time in India<input id="instant" type="datetime-local" step="1" required disabled /></label>
+        <div class="finaleOption">
+          <input type="checkbox" id="showMultiple" aria-describedby="finaleHint" checked />
+          <label for="showMultiple">Show multiple crackers</label>
+          <p id="finaleHint">After the message fades, 3 or 4 burst at a time.</p>
+          <label class="finaleCount">Crackers (1–100)<input id="finaleCount" type="number" inputmode="numeric" min="1" max="100" value="6" required /></label>
+        </div>
+        <p>Place on open ground ahead. Everyone online can see your message and fireworks.</p>
+        <p id="bagError" role="alert"></p>
+        <button id="placeBatch" type="submit">Place firecrackers</button>
+        <div id="pending"></div>
+      </form>
+    </dialog>
     <!-- game -->
   </body>
 </html>

@@ -1,4 +1,5 @@
-import { timingSafeEqual } from 'node:crypto'
+import { fireworkRegistry } from './src/fireworkRegistry.js'
+import { createHmac, timingSafeEqual } from 'node:crypto'
 import { readFileSync } from 'node:fs'
 import { readFile } from 'node:fs/promises'
 import { createServer } from 'node:http'
@@ -103,6 +104,28 @@ const EVENT_RADIUS_M = 12
 const EVENT_REQUIRED_PLAYERS = 2
 const EVENT_CLEAR_DELAY_MS = 12000
 
+// WebRTC voice needs a TURN relay for players behind strict NATs. Configure with
+// TURN_URLS (comma separated) plus either TURN_USERNAME + TURN_CREDENTIAL (static,
+// e.g. Metered/Twilio) or TURN_SECRET (coturn use-auth-secret, short-lived logins).
+function buildIceServers() {
+  const servers = [{ urls: 'stun:stun.l.google.com:19302' }]
+  const urls = (process.env.TURN_URLS || '')
+    .split(',')
+    .map((u) => u.trim())
+    .filter(Boolean)
+  if (!urls.length) return servers
+  if (process.env.TURN_SECRET) {
+    const username = String(Math.floor(Date.now() / 1000) + 6 * 3600)
+    const credential = createHmac('sha1', process.env.TURN_SECRET).update(username).digest('base64')
+    servers.push({ urls, username, credential })
+  } else if (process.env.TURN_USERNAME && process.env.TURN_CREDENTIAL) {
+    servers.push({ urls, username: process.env.TURN_USERNAME, credential: process.env.TURN_CREDENTIAL })
+  } else {
+    console.warn('[voice] TURN_URLS is set but no TURN credentials were provided; ignoring TURN.')
+  }
+  return servers
+}
+
 const storage = createStorage()
 await storage.init()
 
@@ -112,6 +135,8 @@ const boats = new Map()
 const sharedLanterns = new Set(storage.getSharedLanterns())
 const moveRateLimits = new Map()
 const chatRateLimits = new Map()
+const fireworks = fireworkRegistry()
+const fireworkRates = new Map()
 const emoteRateLimits = new Map()
 const reportRateLimits = new Map()
 const eventRateLimits = new Map()
@@ -597,6 +622,9 @@ io.on('connection', (socket) => {
     reply({
       ok: true,
       id,
+      serverTime: Date.now(),
+      iceServers: buildIceServers(),
+      fireworks: fireworks.snapshot(Date.now()),
       players: Array.from(players.values()),
       boats: Array.from(boats.values(), cloneBoat),
       festival: getFestivalPayload(),
@@ -611,6 +639,23 @@ io.on('connection', (socket) => {
       },
     })
     socket.broadcast.emit('player:joined', playerObj)
+  })
+
+  socket.on('firework:clock', (ack) => {
+    if (getActivePlayer() && typeof ack === 'function') ack(Date.now())
+  })
+  socket.on('firework:change', (request, ack) => {
+    if (typeof ack !== 'function') return
+    const player = getActivePlayer()
+    if (!player || !allowAction(fireworkRates, player.id, 5000, 16))
+      return ack({ ok: false, error: 'Please wait before changing fireworks.' })
+    try {
+      const change = fireworks.change(player, request, Date.now())
+      io.to('joined').emit('firework:update', change)
+      ack({ ok: true })
+    } catch (error) {
+      ack({ ok: false, error: error.message })
+    }
   })
 
   socket.on('player:progress', (payload, ack) => {
@@ -1130,6 +1175,8 @@ io.on('connection', (socket) => {
     const changedBoats = removePlayerFromAllBoats(activePlayerId)
     socketsByPlayerId.delete(activePlayerId)
     players.delete(activePlayerId)
+    fireworkRates.delete(activePlayerId)
+    for (const removed of fireworks.leave(activePlayerId)) io.to('joined').emit('firework:update', { removed })
 
     for (const boat of changedBoats) {
       io.to('joined').emit('boat:state', boat)

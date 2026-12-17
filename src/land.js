@@ -1,6 +1,6 @@
 import { basinAt, waterLevel } from './headwaters.js'
 import { valley } from './bounds.js'
-import { crossings, lodges, trailheads } from './frontier.js'
+import { crossings, lodges, trailheads, caveMouth } from './frontier.js'
 import {
   atPeak,
   onMountain,
@@ -50,7 +50,11 @@ export function region(x, z) {
   for (const place of trailheads) {
     if (hypot(x - place.x, z - place.z) < 50) return place.name
   }
-  if (z < valley.north) return x < -240 ? 'Frostpine Forest' : x > 370 ? 'Starlit Woods' : 'Aurora Pines'
+  if (z < valley.north) {
+    if (x > -225 && x < -38 && z > -512) return 'Silver Plain'
+    if (x > 245 && x < 393 && z < -445) return 'Larch Pass'
+    return x < -240 ? 'Frostpine Forest' : x > 370 ? 'Starlit Woods' : 'Aurora Pines'
+  }
   if (z > valley.south) return x < -310 ? 'Firefly Marsh' : x > 400 ? 'Suncrest Hills' : 'Stonewatch Ridge'
   if (x < valley.west) return 'Copperwood'
   if (x > valley.east) return 'Fern Hollow'
@@ -117,6 +121,7 @@ export const doors = [
     style,
   })),
   { name: 'Suncrest Mill', room: 'Suncrest Mill', x: 558, z: 462, style: 'mill' },
+  { name: caveMouth.name, room: 'The Hollow', x: caveMouth.x, z: caveMouth.z, style: 'cave' },
 ]
 export const spirits = [
   { name: 'The waterfront', x: -6, z: 0.9 },
@@ -146,8 +151,8 @@ export const destinations = [
 ]
 
 export function collisionMap(builder, walls = [], offset = { x: 0, z: 0 }) {
-  builder.block = (x, z, w, d, h, building = false) =>
-    walls.push({ x: x + offset.x, z: z + offset.z, w: w / 2, d: d / 2, h, building })
+  builder.block = (x, z, w, d, h, building = false, kind) =>
+    walls.push({ x: x + offset.x, z: z + offset.z, w: w / 2, d: d / 2, h, building, kind })
   return walls
 }
 

@@ -1,10 +1,13 @@
 import './style.css'
+import './fireworks.css'
+import { createFireworks } from './fireworks.js'
 import './panel.css'
 import * as T from 'three'
 import { V, pi, cos, sin, abs, min, max, clamp, hypot } from './art.js'
 import { makeWorld } from './world.js'
 import { traveler } from './traveler.js'
 import { makeRoom, insideLight } from './rooms.js'
+import { bell, caveExit, caveLanding, ceiling } from './hollow.js'
 import { guests, spirit } from './people.js'
 import { festival } from './details.js'
 import { sailing, inBounds } from './sailing.js'
@@ -68,7 +71,7 @@ let yaw = 0,
 const held = new Set()
 const stick = { x: 0, y: 0 }
 const drag = { id: null, x: 0, y: 0 }
-const floor = (x, z) => (area === outside ? ground(x, z) : 0)
+const floor = (x, z) => (area === outside ? ground(x, z) : area.floor?.(x, z) ?? 0)
 const swimming = () => room < 0 && !sea.active && player.y < waterLevel(player.x, player.z)
 const rooms = new Map()
 const remotePlayers = new Map()
@@ -168,13 +171,16 @@ function teleport(index, location, heading = 0) {
     rooms.set(index, roomData)
   }
   area = room < 0 ? outside : rooms.get(room)
+  $('veil').style.removeProperty('--dread')
+  area.enter?.()
+  if (area.hunt) location = caveLanding(location.x, location.z)
   area.scene.add(hero.root, hero.shadow)
   player.set(location.x, floor(location.x, location.z), location.z)
   let elevation = 0.092
   if (room >= 0) elevation = 0.14
   else if (atPeak(player.x, player.z)) elevation = 0.44
   else if (onMountain(player.x, player.z)) elevation = -0.36
-  else if (aurora(player.x, player.z) > 0.8) elevation = -0.109
+  else if (aurora(player.x, player.z) > 0.8) elevation = location.pitch ?? -0.109
   resetCamera(heading, elevation)
   velocity = 0
   air = false
@@ -182,7 +188,11 @@ function teleport(index, location, heading = 0) {
   $('use').hidden = true
   $('notice').classList.remove('show')
   setLocalEmote(null, false)
-  if (index >= 0) notify('Walk back to the doors to leave')
+  $('questName').textContent = area.hunt ? 'The Hollow Bell' : 'The Seven Lights'
+  $('sharedProgress').hidden = Boolean(area.hunt)
+  $('count').hidden = Boolean(area.hunt)
+  if (area.hunt) notify('Remember the forks. The blue light marks the exit.')
+  else if (index >= 0) notify('Walk back to the doors to leave')
   syncAllRemotesScene()
   if (joinedOnline) {
     refreshOnlinePlayers()
@@ -199,7 +209,7 @@ function meetPlayer(target) {
   const targetRoom = Number.isInteger(live.room) && live.room >= 0 && live.room < doors.length ? live.room : -1
   let tx = fx + Math.cos(angle) * 2.5
   let tz = fz + Math.sin(angle) * 2.5
-  if (targetRoom >= 0) {
+  if (targetRoom >= 0 && doors[targetRoom].style !== 'cave') {
     tx = clamp(tx, -6.8, 6.8)
     tz = clamp(tz, -7.8, 7.8)
   }
@@ -606,7 +616,7 @@ function maybeJoinNearFriend(selfId, players) {
   const targetRoom = Number.isInteger(friend.room) && friend.room >= 0 && friend.room < doors.length ? friend.room : -1
   let tx = fx + Math.cos(angle) * 2.5
   let tz = fz + Math.sin(angle) * 2.5
-  if (targetRoom >= 0) {
+  if (targetRoom >= 0 && doors[targetRoom].style !== 'cave') {
     tx = clamp(tx, -6.8, 6.8)
     tz = clamp(tz, -7.8, 7.8)
   }
@@ -648,8 +658,9 @@ function applyProfile(profile, reconnected = false) {
   }
 }
 
-function applyWelcome({ id, players, boats, festival, worldEvent, profile, reconnected = false }) {
+function applyWelcome({ id, iceServers, players, boats, festival, worldEvent, profile, reconnected = false }) {
   joinedOnline = true
+  voice.setIceServers(iceServers)
   const activeIds = new Set()
   for (const p of players || []) {
     if (!p || p.id == null) continue
@@ -781,6 +792,7 @@ const chat = createChat({
 })
 
 const network = createNetwork({
+  onFirework: change => fireworks.receive(change),
   onStatus: (status) => {
     chat.setConnectionStatus(status)
     panels.joinScreen.setStatus(status)
@@ -898,7 +910,22 @@ window.__lanterns = {
   collect,
 }
 
-const frozen = () => !$('panel').hidden || panels.joinScreen.isOpen() || chat.isFocused()
+const fireworks = createFireworks(outside.scene, camera, player, music, network, () => joinedOnline, () => {
+  if (room >= 0 || sea.active || panorama || swimming() || air) return null
+  return {
+    yaw,
+    land(x, z) {
+      if (!inBounds(x, z)) return
+      const y = ground(x, z)
+      if (y >= waterLevel(x, z) && abs(y - player.y) < 1.3 && !blocked(outside.walls, x, y, z, 0.22)) return y
+    },
+  }
+})
+$('bagButton').onclick = $('fuse').onclick = () => {
+  stop()
+  fireworks.open()
+}
+const frozen = () => $('bag').open || !$('panel').hidden || panels.joinScreen.isOpen() || chat.isFocused()
 
 function openJoinPrompt() {
   if (window.location?.protocol === 'file:') {
@@ -926,6 +953,7 @@ function openJoinPrompt() {
       } catch {}
       applyWelcome({
         id: res.id,
+        iceServers: res.iceServers,
         players: res.players,
         boats: res.boats,
         festival: res.festival,
@@ -974,6 +1002,11 @@ $('use').onclick = interact
 function distance(target) {
   return hypot(player.x - target.x, player.z - target.z)
 }
+function leaveRoom(message) {
+  const door = doors[room]
+  teleport(-1, { x: door.x, z: door.z + 3.45 }, pi)
+  if (message) notify(message)
+}
 function updateQuest() {
   const name = room < 0 ? region(player.x, player.z) : doors[room].room
   if (room < 0 && !progress.visited.includes(name)) {
@@ -988,8 +1021,11 @@ function updateQuest() {
     $('region').textContent = name
     if (joinedOnline) refreshOnlinePlayers()
   }
-  const weather =
-    room >= 0
+  const weather = area.hunt
+    ? area.hunt.awake
+      ? 'The Watcher wakes'
+      : 'Underground'
+    : room >= 0
       ? 'Indoors'
       : onMountain(player.x, player.z)
         ? Math.round(player.y) + ' m elevation'
@@ -1001,8 +1037,11 @@ function updateQuest() {
   const target = spirits[next]
   const count = progress.found.length + ' / ' + spirits.length
   if ($('count').textContent !== count) $('count').textContent = count
-  const objective =
-    room >= 0 && !area.light
+  const objective = area.hunt
+    ? area.hunt.awake
+      ? 'Escape to the blue light'
+      : 'Find the bell'
+    : room >= 0 && !area.light
       ? 'Explore or return outside'
       : !target
         ? 'All spirits reunited'
@@ -1084,17 +1123,25 @@ function updateQuest() {
     const i = spirits.findIndex((l) => l.room === room)
     const visible = i >= 0 && !progress.found.includes(i)
     area.light?.(elapsed, visible)
-    const exit = { x: 0, z: 7.93 }
-    compass(visible ? insideLight : exit)
+    const exit = area.hunt ? caveExit : { x: 0, z: 7.93 }
+    const seekingBell = area.hunt && !area.hunt.awake
+    compass(area.hunt ? (seekingBell ? bell : null) : visible ? insideLight : exit)
+    if (seekingBell && distance(bell) < 4.15) {
+      action = {
+        label: 'Ring the hollow bell',
+        run: () => {
+          if (!area.hunt.ring()) return
+          music.toll()
+          notify('Something heard you.')
+        },
+      }
+    }
     if (visible && distance(insideLight) < 2.32)
       action = { label: 'Collect spirit lantern', run: () => collect(i) }
     if (distance(exit) < 2.36)
       action = {
         label: 'Leave ' + doors[room].room,
-        run: () => {
-          const door = doors[room]
-          teleport(-1, { x: door.x, z: door.z + 3.45 }, pi)
-        },
+        run: () => leaveRoom(),
       }
   }
   if (panorama && panorama !== summit) {
@@ -1125,7 +1172,7 @@ function stop() {
 }
 window.addEventListener('blur', stop)
 window.addEventListener('keydown', (e) => {
-  if (e.repeat || e.altKey || e.ctrlKey || e.metaKey) return
+  if ($('bag').open || e.repeat || e.altKey || e.ctrlKey || e.metaKey) return
   const tag = document.activeElement?.tagName
   if (tag === 'INPUT' || tag === 'TEXTAREA') return
   if (panels.joinScreen.isOpen()) return
@@ -1138,6 +1185,7 @@ window.addEventListener('keydown', (e) => {
   }
   if (e.code === 'KeyF') music.toggle()
   if (frozen()) return
+  if (e.code === 'KeyB') return $('bagButton').click()
   if (e.code === 'KeyT' || e.code === 'Enter') {
     e.preventDefault()
     stop()
@@ -1166,6 +1214,7 @@ window.addEventListener('keyup', (e) => {
 })
 function turnCamera(horizontal, vertical) {
   orbiting = false
+  fireworks.releaseCamera()
   yaw += horizontal
   movementBasis += horizontal
   pitch = clamp(pitch + vertical, -0.54, 1.18)
@@ -1222,7 +1271,10 @@ function angleDifference(to, from) {
   return Math.atan2(sin(to - from), cos(to - from))
 }
 function move(dt) {
-  const inputFrozen = frozen()
+  const inputFrozen = frozen() || area.hunt?.seized
+  const wasAirborne = air,
+    startX = player.x,
+    startZ = player.z
   const horizontal = inputFrozen ? 0 : press('ArrowRight') - press('ArrowLeft')
   const vertical = inputFrozen ? 0 : press('ArrowDown') - press('ArrowUp')
   if (horizontal || vertical) turnCamera(horizontal * dt * 2, vertical * dt * 1.35)
@@ -1263,7 +1315,8 @@ function move(dt) {
     const turn = angleDifference(-hero.root.rotation.y, yaw)
     yaw += clamp(turn * (1 - Math.exp(-dt * 4.6)), -3.4 * dt, 3.4 * dt)
     let elevation = sea.active ? 0.29 : room < 0 ? 0.21 : 0.16
-    const mountain = room < 0 && onMountain(player.x, player.z)
+    const north = room < 0 && !sea.active ? aurora(player.x, player.z) : 0
+    const mountain = room < 0 && (onMountain(player.x, player.z) || north > 0.5)
     if (mountain) {
       const { x, z } = player
       const dx = 4 * sin(yaw),
@@ -1271,7 +1324,7 @@ function move(dt) {
       const slope = (terrainHeight(x + dx, z + dz) - terrainHeight(x - dx, z - dz)) / 8
       elevation = atPeak(x, z) ? 0.44 : clamp(0.21 - Math.atan(slope) * 0.84, -0.5, 1.12)
     }
-    if (room < 0 && !sea.active) elevation -= 0.15 * aurora(player.x, player.z)
+    elevation -= 0.15 * north
     pitch = T.MathUtils.damp(pitch, elevation, mountain ? 5.2 : 2.1, dt)
   }
   if (sea.active) {
@@ -1297,14 +1350,20 @@ function move(dt) {
     V(0, 0, 1),
     V(floor(x - 0.1, z) - floor(x + 0.1, z), 0.2, floor(x, z - 0.1) - floor(x, z + 0.1)).normalize(),
   )
-  hero.update(elapsed, dt, speed, air, swimming(), localEmote)
+  if (area.hunt) {
+    const pace = Math.min(speed, hypot(x - startX, z - startZ) / Math.max(dt, 0.001))
+    if (wasAirborne && !air) music.land()
+    hero.update(elapsed, dt, pace, air, false, localEmote, music.footstep)
+  } else hero.update(elapsed, dt, speed, air, swimming(), localEmote)
 }
 function walk(dx, dz) {
   const onRail = room < 0 && bridgeRails(player.x, player.z, player.y)
   const limit = (x, z) =>
     area === outside
       ? inBounds(x, z) && (onRail || !bridgeRails(x, z, player.y))
-      : abs(x) < 7.3 && abs(z) < 8.3
+      : area.contains
+        ? area.contains(x, z)
+        : abs(x) < 7.3 && abs(z) < 8.3
   const free = (x, z) => {
     if (!limit(x, z) || blocked(area.walls, x, player.y, z)) return false
     // A swimmer can go over the brink, but cannot walk back up the vertical face.
@@ -1331,7 +1390,7 @@ function surface() {
 
 function cameraDistance() {
   if (sea.active) return zoom + 6
-  return room < 0 ? zoom : min(zoom, 4.3)
+  return room < 0 ? zoom : min(zoom, area.hunt ? 5.55 : 4.3)
 }
 function look(dt) {
   if (panorama) {
@@ -1367,7 +1426,9 @@ function look(dt) {
     const x = target.x + i * dir.x,
       z = target.z + i * dir.z,
       y = target.y + i * (dir.y + 0.12)
-    const outsideRoom = room >= 0 && (abs(x) > 6.96 || abs(z) > 7.84)
+    const outsideRoom = area.contains
+      ? !area.contains(x, z, 0.95)
+      : room >= 0 && (abs(x) > 6.96 || abs(z) > 7.84)
     if (outsideRoom || y < floor(x, z) + 0.32 || blocked(area.walls, x, y, z, 0.55)) {
       clearance = max(0.08, i - 0.2)
       break
@@ -1379,9 +1440,15 @@ function look(dt) {
   const lift = sea.active ? 2.74 : room >= 0 ? 0.38 : clamp(1.58 - pitch * 3, 0.6, 1.3)
   target.y += clamp((boomLength - 2.4) * 0.258, 0, lift)
   camera.position.copy(target).addScaledVector(dir, boomLength)
-  const level = room < 0 ? waterLevel(camera.position.x, camera.position.z) : 0
+  const level = room < 0 ? waterLevel(camera.position.x, camera.position.z) : -Infinity
   camera.position.y = max(camera.position.y, floor(camera.position.x, camera.position.z) + 0.35, level + 0.36)
+  if (area.hunt) {
+    camera.position.y = min(camera.position.y, ceiling(camera.position.x, camera.position.z) - 0.83)
+  }
   camera.lookAt(target)
+  // Once the boom reaches the floor, let a deliberate upward drag keep
+  // tilting the view so the traveler can inspect the vault directly above.
+  if (area.hunt) camera.rotateX(0.61 * T.MathUtils.smoothstep(-pitch, 0.16, 0.54))
 }
 const ctx = $('compass').getContext('2d')
 function compass(target) {
@@ -1524,7 +1591,11 @@ function frame(now) {
   requestAnimationFrame(frame)
   const dt = min((now - last) / 1000, 0.05)
   last = now
-  if (!$('panel').hidden) return
+  if (!$('panel').hidden) {
+    fireworks.update(false)
+    music.follow(null)
+    return
+  }
   if (localEmote && localEmoteUntil && performance.now() > localEmoteUntil) {
     setLocalEmote(null, true)
   }
@@ -1547,6 +1618,25 @@ function frame(now) {
     }
   }
   updateRemotes(dt)
+  if (area.hunt && !frozen()) {
+    const event = area.hunt.step(dt, player, yaw)
+    if (area.hunt.awake) {
+      const proximity = clamp(1 - area.hunt.gap / 22, 0, 1)
+      $('veil').style.setProperty('--dread', (0.18 + 0.79 * proximity).toFixed(2))
+    }
+    if (event === 'whisper') music.whisper()
+    if (event && event === area.hunt.scare?.kind) {
+      const { x, z, side, cover } = area.hunt.scare
+      const dx = x - player.x,
+        dz = z - player.z
+      music.scare(event, cover ? side : (dx * cos(yaw) + dz * sin(yaw)) / Math.max(1, hypot(dx, dz)))
+    }
+    if (event === 'turn') {
+      resetCamera(pi, 0.16)
+      notify('Run! Find the blue light.')
+    } else if (event === 'escaped') leaveRoom('You escaped the Watcher.')
+    else if (event === 'caught') leaveRoom('The Watcher cast you out.')
+  }
   look(dt)
   if (room < 0) {
     area.update(elapsed, player)
@@ -1570,10 +1660,13 @@ function frame(now) {
         if (r.room === 3 && r.emote === 'dance') dancingCount++
       }
     }
-    area.update(elapsed, dancingCount)
+    if (area.hunt) area.update(elapsed, player, camera)
+    else area.update(elapsed, dancingCount)
   }
   updateQuest()
-  music.update()
+  music.follow(frozen() ? null : area.hunt?.stalker ?? area.hunt?.patrol?.speaker)
+  music.update(area.hunt)
+  fireworks.update(room < 0 && !panorama && !sea.active)
   renderer.render(area.scene, camera)
   updateChatOverlays()
   if (!$('loading').hidden) {

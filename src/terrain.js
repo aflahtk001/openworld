@@ -1,6 +1,7 @@
 import * as T from 'three'
 import { basinAt, gridStep, shapeBasins, waterLevel } from './headwaters.js'
 import { bounds, valley } from './bounds.js'
+import { northernHeight, heath, woodland, snowWoods } from './north.js'
 import { crossings, landmarks, lodges, outposts, ponds, trails } from './frontier.js'
 
 const { abs, cos, hypot, max, min, PI: pi, sin } = Math
@@ -252,19 +253,24 @@ function elevation(x, z) {
   let h = max(-2, min(water * 0.31, hills))
   if (water > 0) h += smooth(water, 0, 30) * max(0, sin(x * 0.029 + 1.1) * cos(z * 0.053)) * 9
   const frontier = max(valley.west - x, x - valley.east, valley.north - z, z - valley.south)
-  if (frontier > 0) {
+  if (frontier > 0 && z > valley.north - 36) {
     const weight = smooth(frontier, 0, 46) * smooth(water, 0, 38)
     const path = smooth(roadDistance(x, z), 1.8, 6)
     const ridge = max(0, 0.42 + sin(x * 0.016 + z * 0.035) * 0.36 + cos(x * 0.041 - z * 0.017) * 0.34)
-    const peaks = 46 * (1 - smooth(z, -592, -521)) + 27 * smooth(abs(x), 664, 766)
+    const peaks = 27 * smooth(abs(x), 664, 766)
     h += weight * ridge ** 2 * (10 + peaks)
     h += 24 * (1 - smooth(hypot(x - 76, z - 454), 17, 100))
     // Flatten the fine terrain noise along hiking trails. Leave shallow
     // depressions in the packed snow and higher drifts to either side.
     h -= (1 - path) * weight * (noise + 0.22)
-    if (z < -340 && z > -432 && abs(x - 174) < 31) {
-      const bank = smooth(abs(x - 174), 6, 31)
-      h = mix(5 + 0.4 * sin((z + 370) * 0.13), h, max(bank, smooth(abs(z + 386), 30, 46)))
+  }
+  if (z < valley.north) {
+    const distance = trackDistance(x, z, roadDistance(x, z))
+    h = northernHeight(x, z, water, h, distance)
+    // Shape snowbanks before levelling building sites so drifts stop at the deck.
+    if (z < -320 && h > 1) {
+      const shoulder = smooth(distance, 1.3, 3.4) * (1 - smooth(distance, 3.4, 6))
+      h += shoulder * (0.34 + 0.18 * sin(1.6 * x + z)) - (1 - smooth(distance, 0.9, 2.4)) * 0.12
     }
   }
   for (const span of crossings) {
@@ -301,12 +307,13 @@ function elevation(x, z) {
     if (v < 0) h = mix(96, h, smooth(hypot(u, v), 10, 18))
     h = mix(h, 3.3, smooth(v, 87, 101) * (1 - smooth(v, 101, 109)) * (1 - smooth(abs(u), 4, 38)))
   }
-  if (z < -320 && h > 1) {
-    const distance = roadDistance(x, z)
-    const shoulder = smooth(distance, 1.3, 3.4) * (1 - smooth(distance, 3.4, 6))
-    h += shoulder * (0.34 + 0.18 * sin(1.6 * x + z)) - (1 - smooth(distance, 0.9, 2.4)) * 0.12
-  }
   return shapeBasins(x, z, h)
+}
+
+// Bring both the snowbanks and the edges of packed snow closer together
+// through dense stands. Keep true distances for collision and path grading.
+function trackDistance(x, z, distance) {
+  return distance < 6 ? distance * (1 + 0.8 * woodland(x, z)) : distance
 }
 
 // Rendering and collision sample the same two triangles in every grid cell.
@@ -320,6 +327,40 @@ for (let j = 0; j <= rows; j++) {
     heights[j * stride + i] = elevation(bounds.west + i * step, bounds.north + j * step)
   }
 }
+// Cut the steepest slopes back on both approaches to each northern pass.
+// Propagating from low points in both directions keeps bridge decks and
+// the shoreline intact. Blend the cutting into the existing hillsides.
+function gradeTrails() {
+  const end = (valley.north - bounds.north) / step
+  const cut = heights.slice(0, (end + 1) * stride)
+  for (const direction of [1, -1]) {
+    for (let j = direction > 0 ? 1 : end - 1; j > 0 && j < end; j += direction) {
+      for (let i = direction > 0 ? 1 : cols - 1; i > 0 && i < cols; i += direction) {
+        const k = j * stride + i
+        const low = min(cut[k - direction], cut[k - stride * direction])
+        cut[k] = min(cut[k], low + step * 0.62)
+      }
+    }
+  }
+  for (let j = 1; j < end; j++)
+    for (let i = 1; i < cols; i++) {
+      const k = j * stride + i
+      if (heights[k] <= cut[k]) continue
+      const x = bounds.west + i * step,
+        z = bounds.north + j * step
+      const road = roadDistance(x, z)
+      if (road >= 6) continue
+      let weight = 1 - smooth(road, 2, 6)
+      for (const site of clearings) {
+        const dx = x - site.x,
+          dz = z - site.z
+        if (abs(dx) > site.radius + 8 || abs(dz) > site.radius + 8) continue
+        weight *= smooth(hypot(dx, dz), site.radius, site.radius + 8)
+      }
+      heights[k] = mix(heights[k], cut[k], weight)
+    }
+}
+gradeTrails()
 export function terrainHeight(x, z) {
   const u = clamp((x - bounds.west) / step, 0, cols - 0.0001)
   const v = clamp((z - bounds.north) / step, 0, rows - 0.0001)
@@ -335,8 +376,70 @@ export function terrainHeight(x, z) {
   if (dx + dz <= 1) return a + (b - a) * dx + (c - a) * dz
   return d + (b - d) * (1 - dz) + (c - d) * (1 - dx)
 }
+// A one-channel shade map follows the trail at finer resolution than the
+// height grid. Paint packed snow, overlapping tracks and trunk shadows once,
+// on the terrain itself, so the tracks follow the bends without floating.
+function snowTracks(material, trees) {
+  return snowWoods.map(([cx, cz, w, d]) => {
+    const size = 1024
+    const spacing = (2 * (max(w, d) + 3)) / size
+    const shade = new Uint8Array(size * size).fill(255)
+    function press(x, z, r, depth) {
+      if (depth <= 0) return
+      const u = (x - cx) / spacing + size / 2,
+        v = (z - cz) / spacing + size / 2,
+        radius = r / spacing
+      for (let j = Math.ceil(v - radius); j <= v + radius; j++)
+        for (let i = Math.ceil(u - radius); i <= u + radius; i++) {
+          const weight = 1 - ((u - i) ** 2 + (v - j) ** 2) / (radius * radius)
+          if (weight > 0) shade[j * size + i] = min(shade[j * size + i], 255 - depth * weight)
+        }
+    }
+    for (const path of trails) {
+      let distance = 0
+      for (let i = 1; i < path.length; i++) {
+        const [a, b] = path[i - 1],
+          [x, z] = path[i]
+        const length = hypot(x - a, z - b)
+        if (max(a, x) >= cx - w && min(a, x) <= cx + w && max(b, z) >= cz - d && min(b, z) <= cz + d) {
+          const dx = (x - a) / length,
+            dz = (z - b) / length
+          for (let t = 0; t < length; t += 0.1) {
+            const px = a + t * dx,
+              pz = b + t * dz
+            const strength = woodland(px, pz)
+            const s = distance + t
+            press(px, pz, 1.22 + 0.12 * sin(s * 2.7), strength * 84)
+            for (const side of [-1, 1]) {
+              const offset = side * 0.34 + 0.09 * sin(s * 0.64) + 0.035 * sin(s * 3.4 + side)
+              press(px + dz * offset, pz - dx * offset, 0.24, strength * (165 + 41 * sin(8 * s + side)))
+            }
+          }
+        }
+        distance += length
+      }
+    }
+    for (const { x, z, width } of trees) {
+      if (abs(x - cx) < w && abs(z - cz) < d) press(x, z, 0.9 * width, woodland(x, z) * 161)
+    }
+    const map = new T.DataTexture(shade, size, size, T.RedFormat)
+    map.channel = 1
+    map.generateMipmaps = true
+    map.minFilter = T.LinearMipmapLinearFilter
+    map.magFilter = T.LinearFilter
+    map.needsUpdate = true
+    const surface = material.clone()
+    surface.aoMap = map
+    surface.aoMapIntensity = 1.18
+    surface.bumpMap = map
+    surface.bumpScale = 0.075
+    return { cx, cz, w, d, span: size * spacing, surface }
+  })
+}
+
 export function terrainMesh(scene, grain, trees) {
   const material = new T.MeshLambertMaterial({ map: grain, vertexColors: true })
+  const tracks = snowTracks(material, trees)
   const color = new T.Color()
   const meadow = new T.Color(0x8eae65),
     grass = new T.Color(0x478465),
@@ -346,6 +449,7 @@ export function terrainMesh(scene, grain, trees) {
     moss = new T.Color(0x4a835e),
     snow = new T.Color(0xe2edff),
     drift = new T.Color(0x89a9c7),
+    tundra = new T.Color(0xb49a5e),
     packed = new T.Color(0xa2bddb),
     path = new T.Color(0xd2a472)
   const colors = new Float32Array(heights.length * 3)
@@ -374,9 +478,17 @@ export function terrainMesh(scene, grain, trees) {
       color.lerp(shore, 1 - smooth(h, 0, 1.65))
       color.lerp(rock, smooth(h, 16, 40))
       color.lerp(snow, max(winter(x, z), smooth(h + patch * 12, 68, 90)))
-      const road = roadDistance(x, z)
+      const road = trackDistance(x, z, roadDistance(x, z))
       const north = aurora(x, z)
       color.lerp(drift, north * (0.28 + patch * 0.64))
+      if (z < valley.north && j > 0 && i > 0 && i < cols) {
+        const slope =
+          max(abs(heights[k + 1] - heights[k - 1]), abs(heights[k + stride] - heights[k - stride])) /
+          (2 * step)
+        color.lerp(tundra, heath(x, z, h))
+        color.lerp(slate, smooth(slope + 0.15 * patch, 0.48, 1.08) * smooth(h, 6, 21))
+        color.lerp(snow, smooth(h, 38, 64) * (1 - smooth(slope, 0.65, 1.2)))
+      }
       const track = (1 - smooth(road, 1.4, 3.6)) * smooth(h, 0.35, 1.2)
       color.lerp(path, track * (1 - north) * 0.91)
       color.lerp(packed, track * north)
@@ -446,6 +558,16 @@ export function terrainMesh(scene, grain, trees) {
         }
       const mesh = new T.Mesh(geometry, material)
       mesh.position.set(bounds.west + (i + w / 2) * step, 0, bounds.north + (j + d / 2) * step)
+      for (const track of tracks) {
+        const dx = mesh.position.x - track.cx,
+          dz = mesh.position.z - track.cz
+        if (abs(dx) > (w * step) / 2 + track.w + 2 || abs(dz) > (d * step) / 2 + track.d + 2) continue
+        const coords = new T.BufferAttribute(new Float32Array(pos.count * 2), 2)
+        for (let k = 0; k < pos.count; k++)
+          coords.setXY(k, 0.5 + (dx + pos.getX(k)) / track.span, 0.5 + (dz + pos.getZ(k)) / track.span)
+        geometry.setAttribute('uv1', coords)
+        mesh.material = track.surface
+      }
       scene.add(mesh)
       // Preserve the exact waterline on distant ridges and in reflections.
       const nearWater = basinAt(mesh.position.x, mesh.position.z, (size * step) / 2 + 2)

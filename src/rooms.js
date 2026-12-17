@@ -19,6 +19,7 @@ import {
 import { lantern, pine } from './scenery.js'
 import { collisionMap, doors } from './land.js'
 import { guests } from './people.js'
+import { makeCave } from './cave.js'
 
 const walnut = 0x532734,
   brass = 0xeaa251,
@@ -243,6 +244,7 @@ export const insideLight = { x: 0, z: -3.55 }
 
 export function makeRoom(id) {
   const style = doors[id].style
+  if (style === 'cave') return makeCave()
   const winter = id === 2 || id === 3,
     ballroom = id === 3,
     tea = id === 1

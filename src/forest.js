@@ -2,23 +2,98 @@ import * as T from 'three'
 import { bounds, valley } from './bounds.js'
 import { landmarks, lodges, outposts, trailheads } from './frontier.js'
 import { terrainHeight, roadDistance, winter } from './terrain.js'
+import { generator, noise, treeCover, snowWoods, woodland, trailSetback } from './north.js'
+import { isConifer, coniferModel } from './conifers.js'
 
 const { abs, cos, sin, floor, PI } = Math
 const reserves = [...landmarks.filter((p) => !p.wooded), ...lodges, ...outposts]
 const tile = 48
 
-// A separate seed keeps tree collisions identical across clients even if the
-// order in which the rest of the scenery is built changes.
+function reserved(x, z) {
+  if (reserves.some((p) => (p.x - x) ** 2 + (p.z - z) ** 2 < (p.radius + 2) ** 2)) return true
+  if (trailheads.some((p) => abs(p.x - x) < 3 && abs(p.z - z) < 10)) return true
+  if (abs(x - 542) < 15 && z < -408 && z > -435) return true
+  return abs(x + 481) < 12 && z < 434 && z > 410
+}
+
+function* northernSamples(random) {
+  // Oversample just the snowy woods. The same spacing and clearance checks
+  // apply to the main canopy and to the younger trees between them.
+  for (const [x, z, w, d, areaPerSample, infill] of [
+    [bounds.west, bounds.north, bounds.east - bounds.west, valley.north - bounds.north, 8, false],
+    ...snowWoods.map(([x, z, w, d]) => [x - w, z - d, 2 * w, 2 * d, 3.2, true]),
+  ]) {
+    for (let i = 0; i < (w * d) / areaPerSample; i++) {
+      const px = x + random() * w,
+        pz = z + random() * d
+      if (!infill || random() < woodland(px, pz)) yield [px, pz]
+    }
+  }
+}
+
+function northernTrees(trees) {
+  const random = generator(71693)
+  // Scatter freely, using buckets only for the minimum trunk separation.
+  // A young tree can fit between two much wider mature crowns.
+  const neighbors = new Map()
+  for (const [x, z] of northernSamples(random)) {
+    const y = terrainHeight(x, z)
+    if (y < 1.3 || y > 35) continue
+    const wood = woodland(x, z)
+    if (random() > Math.max(treeCover(x, z, y), wood * (1 - T.MathUtils.smoothstep(y, 21, 35)))) continue
+    const road = roadDistance(x, z)
+    if (road < trailSetback(x, z) + random() * (1.15 - 0.89 * wood) || reserved(x, z)) continue
+    if (
+      abs(terrainHeight(x + 1, z) - terrainHeight(x - 1, z)) > 1.48 ||
+      abs(terrainHeight(x, z + 1) - terrainHeight(x, z - 1)) > 1.48
+    )
+      continue
+    const scale = random() < 0.18 + 0.19 * wood ? 0.16 + random() * 0.44 : 0.64 + random() * 0.84
+    // A clear aisle through the hanging tips, even where saplings crowd the banks.
+    const width = Math.min((road - 1.02) / 2.85, scale * (0.71 + random() * 0.46))
+    const radius = 0.62 + 0.65 * width - 0.14 * wood
+    const key = floor(x / 4) + 512 * floor(z / 4)
+    let crowded = false
+    for (let j = -1; j <= 1 && !crowded; j++)
+      for (let k = -1; k <= 1; k++) {
+        const others = neighbors.get(key + j * 512 + k)
+        if (others?.some((o) => (x - o.x) ** 2 + (z - o.z) ** 2 < (radius + o.radius) ** 2)) {
+          crowded = true
+          break
+        }
+      }
+    if (crowded) continue
+    if (!neighbors.has(key)) neighbors.set(key, [])
+    neighbors.get(key).push({ x, z, radius })
+    // Golden stands favour the eastern pass and pale birches the shoreline.
+    const stand = noise(x - 240, z + 73, 39)
+    const mix = random()
+    let kind = 'spruce'
+    if (random() < wood) {
+      if (mix > 0.96) kind = 'birch'
+      else if (mix > 0.72 && scale > 0.55 && road > 3.6) kind = 'pine'
+    } else if (mix < (x > 220 && x < 405 ? 0.63 : 0.09 + 0.31 * (1 - stand) ** 2)) kind = 'larch'
+    else if (mix > (y < 5 ? 0.44 : 0.99 - stand * 0.38)) kind = 'birch'
+    else if (noise(x + 315, z, 31) + random() * 0.43 > 0.81) kind = 'pine'
+    trees.push({
+      x,
+      y,
+      z,
+      kind,
+      scale: Math.min(scale, width * 1.55),
+      width,
+      angle: random() * PI * 2,
+      tint: random(),
+    })
+  }
+}
+
 export function growForest() {
   const trees = []
-  let seed = 38957
-  function random() {
-    seed = (Math.imul(1664525, seed) + 1013904223) >>> 0
-    return seed / 4294967296
-  }
+  const random = generator(38957)
   const spacing = 3.9
   for (let i = bounds.west; i < bounds.east; i += spacing)
-    for (let j = bounds.north; j < bounds.south; j += spacing) {
+    for (let j = valley.north; j < bounds.south; j += spacing) {
       const x = i + (0.12 + random() * 0.76) * spacing
       const z = j + (0.12 + random() * 0.76) * spacing
       if (x > valley.west && x < valley.east && z > valley.north && z < valley.south) continue
@@ -32,8 +107,7 @@ export function growForest() {
       const y = terrainHeight(x, z)
       const road = roadDistance(x, z)
       if (y < 0.85 || road < 3.5 + random() * 0.9 || y > 43) continue
-      if (reserves.some((p) => (p.x - x) ** 2 + (p.z - z) ** 2 < (p.radius + 2) ** 2)) continue
-      if (trailheads.some((p) => abs(p.x - x) < 3 && abs(p.z - z) < 10)) continue
+      if (reserved(x, z)) continue
       const kind = snowy
         ? 'spruce'
         : x < valley.west && z < 180
@@ -45,17 +119,16 @@ export function growForest() {
       const width = Math.min(0.62 + scale * 0.38 + random() * 0.24, (road - 1.4) * 0.39)
       const angle = random() * PI * 2,
         tint = random()
-      // Keep the water and boats visible from both lakeside paths.
-      if (abs(x - 542) < 15 && z < -408 && z > -435) continue
-      if (abs(x + 481) < 12 && z < 434 && z > 410) continue
       trees.push({ x, y, z, kind, scale, width, angle, tint })
     }
+  northernTrees(trees)
   return trees
 }
 
 // Build vertex-coloured tree prototypes so a whole stand needs only one draw
 // call per species. Snow sits on the upper faces of the drooping boughs.
 function model(kind, detail) {
+  if (isConifer(kind)) return coniferModel(kind, detail)
   const positions = [],
     colors = []
   const tint = new T.Color()
@@ -72,19 +145,40 @@ function model(kind, detail) {
     const vertex = (k) => [x + w * cluster.getX(k), y + h * cluster.getY(k), z + w * cluster.getZ(k)]
     for (let k = 0; k < cluster.count; k += 3) triangle(vertex(k), vertex(k + 1), vertex(k + 2), color)
   }
-  function trunk(height) {
+  function branch(base, end, r, color) {
+    // A tapered, three-sided branch joined to the trunk at its thick end.
+    const dir = new T.Vector3(...end).sub(new T.Vector3(...base)).normalize()
+    const side = new T.Vector3(dir.y, -dir.x, 0).normalize()
+    const across = dir.clone().cross(side)
+    const ring = [0, 1, 2].map((i) => {
+      const a = (i * PI * 2) / 3
+      return new T.Vector3(...base)
+        .addScaledVector(side, r * cos(a))
+        .addScaledVector(across, r * sin(a))
+        .toArray()
+    })
+    for (let i = 0; i < 3; i++) triangle(ring[i], ring[(i + 1) % 3], end, color)
+  }
+  function trunk(height, color = 0x493739, radius = 0.28) {
     const n = detail === 2 ? 6 : 4
     for (let i = 0; i < n; i++) {
       const a = (i * 2 * PI) / n,
         b = a + (2 * PI) / n
-      const p = point(a, 0.28, -1),
-        q = point(b, 0.28, -1)
+      const p = point(a, radius, -1),
+        q = point(b, radius, -1)
       const top = point(a, 0.08, height)
-      triangle(p, q, top, 0x493739)
-      triangle(q, point(b, 0.08, height), top, 0x493739)
+      triangle(p, q, top, color)
+      triangle(q, point(b, 0.08, height), top, color)
+      if (kind === 'birch' && detail === 2) {
+        for (let j = 0; j < 5; j++) {
+          const h = 0.43 + j * 1.16 + 0.32 * sin(i * 9 + j * 3)
+          const r = radius + ((0.08 - radius) * (h + 1)) / (height + 1) + 0.012
+          triangle(point(a, r, h), point(b, r, h + 0.06), point(a, r, h + 0.2), 0x393849)
+        }
+      }
     }
   }
-  const snow = kind === 'spruce'
+  const snow = kind === 'birch'
   if (detail === 2) {
     // Small wind drifts, low brush and split sprays of fern at the tree line.
     clump(0, -0.12, 0, 1.12, 0.47, snow ? 0xc2dcf5 : 0x385839)
@@ -102,7 +196,34 @@ function model(kind, detail) {
       triangle(stem, blade, right, snow ? 0xaecae4 : green)
     }
   }
-  if (kind === 'maple' || kind === 'oak') {
+  if (kind === 'birch') {
+    // A fine ivory trunk, forked twigs and a sparse crown of rimed shoots.
+    trunk(8.7, 0xeee6d9, 0.21)
+    if (!detail) clump(0, 7, 0, 1.72, 2.54, 0xbbcdd7)
+    for (let i = 0; i < (detail === 2 ? 12 : detail * 7); i++) {
+      const a = i * 2.4
+      const y = 2.15 + i * (detail === 2 ? 0.48 : 0.84)
+      const tip = point(a, 2.04 - 0.11 * y + sin(i * 3.5) * 0.5, y + 2.17)
+      branch([0, y, 0], tip, 0.132, 0xc3bcb2)
+      branch([0, y + 0.09, 0], [tip[0], tip[1] + 0.045, tip[2]], 0.096, 0xddefff)
+      if (detail === 2) {
+        const joint = [tip[0] * 0.62, y + 1.34, tip[2] * 0.62]
+        for (const side of [-1, 1]) {
+          const twig = point(a + side * 0.47, 2.28 - 0.1 * y, y + 2.08 + cos(i) * 0.4)
+          branch(joint, twig, 0.059, 0x685967)
+          for (let j = 0; j < 3; j++) {
+            const end = point(
+              a + side * (0.28 + j * 0.22),
+              2.8 - 0.11 * y,
+              twig[1] + 0.4 + 0.45 * sin(j * 2.7 + i),
+            )
+            branch(twig, end, 0.032, 0xb0bed1)
+            clump(...end, 0.11, 0.065, 0xe6f8ff)
+          }
+        }
+      }
+    }
+  } else if (kind === 'maple' || kind === 'oak') {
     trunk(6)
     const autumn = kind === 'maple'
     const palette = autumn
@@ -130,18 +251,10 @@ function model(kind, detail) {
         const r = (2.18 - f * 1.81) * (1 + 0.24 * cos(j * 52 + i * 83))
         const tip = point(a, r, h + 0.47 * sin(i * 61 + j * 17))
         const foliage = j % 2 ? 0x164338 : 0x235244
-        const cap = snow
-          ? offset > 0.65
-            ? 0x80adc0
-            : j % 2
-              ? 0xccedff
-              : 0xeaffff
-          : j % 2
-            ? 0x2e694a
-            : 0x3c7954
+        const cap = j % 2 ? 0x2e694a : 0x3c7954
         if (detail < 2) {
           const right = point(a + step, r, h + 0.31)
-          triangle(top, tip, right, snow ? (detail ? 0x81acc2 : 0x638b9b) : foliage)
+          triangle(top, tip, right, foliage)
           if (detail) triangle([0, h + 0.65, 0], right, tip, foliage)
           continue
         }
@@ -176,22 +289,55 @@ function model(kind, detail) {
   return geo
 }
 
-export function forest(b, trees) {
+export function forest(b, trees, atlas = null) {
   const cells = new Map()
   const stands = []
   const scene = b.group
   const forms = new Map()
   const surface = new T.MeshLambertMaterial({ vertexColors: true })
+  const needles = new T.MeshLambertMaterial({
+    vertexColors: true,
+    side: T.DoubleSide,
+    map: atlas,
+    alphaTest: 0.34,
+    alphaToCoverage: true,
+  })
+  // A low bough can swing between the follow camera and the player on a
+  // tight bend. Thin only the foreground, accounting for zoom and slope.
+  const focus = { value: new T.Vector3() }
+  needles.onBeforeCompile = (shader) => {
+    shader.uniforms.traveler = focus
+    shader.vertexShader =
+      'uniform vec3 traveler; varying float travelerDepth;\n' +
+      shader.vertexShader.replace(
+        '#include <project_vertex>',
+        `#include <project_vertex>
+         travelerDepth = -(viewMatrix * vec4(traveler, 1.0)).z;`,
+      )
+    shader.fragmentShader =
+      'varying float travelerDepth;\n' +
+      shader.fragmentShader.replace(
+        '#include <alphatest_fragment>',
+        `float depth = vViewPosition.z;
+         if (depth < travelerDepth) {
+           vec2 offset = vec2(vViewPosition.x, (vViewPosition.y - depth * 0.13) * 0.55);
+           float sight = smoothstep(0.95, 2.35, length(offset)) * smoothstep(1.0, 2.6, depth);
+           diffuseColor.a *= mix(sight, 1.0, smoothstep(travelerDepth - 0.65, travelerDepth, depth));
+         }
+         #include <alphatest_fragment>`,
+      )
+  }
   const pose = new T.Object3D()
   const color = new T.Color()
   for (const tree of trees) {
     const { x, y, z, kind, width, scale } = tree
-    const i = floor(x / tile),
-      j = floor(z / tile)
+    const size = kind === 'spruce' ? tile / 2 : tile
+    const i = floor(x / size),
+      j = floor(z / size)
     const key = kind + ':' + i + ':' + j
-    if (!cells.has(key)) cells.set(key, { x: (i + 0.5) * tile, z: (j + 0.5) * tile, kind, trees: [] })
+    if (!cells.has(key)) cells.set(key, { x: (i + 0.5) * size, z: (j + 0.5) * size, kind, trees: [] })
     cells.get(key).trees.push(tree)
-    b.block(x, z, width * 0.53, width * 0.53, y + 7 * scale)
+    b.block(x, z, width * 0.53, width * 0.53, y + 7 * scale, false, kind)
   }
   for (const cell of cells.values()) {
     if (!forms.has(cell.kind))
@@ -200,7 +346,8 @@ export function forest(b, trees) {
         [0, 1, 2].map((detail) => model(cell.kind, detail)),
       )
     const models = forms.get(cell.kind)
-    const mesh = new T.InstancedMesh(models[0], surface, cell.trees.length)
+    const conifer = isConifer(cell.kind)
+    const mesh = new T.InstancedMesh(models[0], conifer ? needles : surface, cell.trees.length)
     cell.trees.forEach(({ x, y, z, scale, width, angle, tint, kind }, i) => {
       pose.position.set(x - cell.x, y, z - cell.z)
       pose.scale.set(width, scale, width)
@@ -209,19 +356,27 @@ export function forest(b, trees) {
       mesh.setMatrixAt(i, pose.matrix)
       color.setRGB(0.69 + tint * 0.44, 0.77 + tint * 0.36, 0.77 + tint * 0.4)
       if (kind === 'maple') color.g *= 0.54 + tint * 0.82
+      if (kind === 'larch') color.g *= 0.67 + tint * 0.67
       mesh.setColorAt(i, color)
     })
     mesh.position.set(cell.x, 0, cell.z)
     mesh.boundingSphere = new T.Sphere(new T.Vector3(0, 25, 0), 55)
-    stands.push({ mesh, models })
+    stands.push({
+      mesh,
+      models,
+      near: cell.kind === 'spruce' ? 33 ** 2 : 52 ** 2,
+      middle: conifer ? 93 ** 2 : 142 ** 2,
+    })
     scene.add(mesh)
   }
   return (time, player) => {
+    focus.value.copy(player)
+    focus.value.y += 1.2
     const range = (2.14 / scene.fog.density + tile) ** 2
-    for (const { mesh, models } of stands) {
+    for (const { mesh, models, near, middle } of stands) {
       const d = (player.x - mesh.position.x) ** 2 + (player.z - mesh.position.z) ** 2
       mesh.visible = d < range
-      if (mesh.visible) mesh.geometry = models[d < 52 ** 2 ? 2 : d < 142 ** 2 ? 1 : 0]
+      if (mesh.visible) mesh.geometry = models[d < near ? 2 : d < middle ? 1 : 0]
     }
   }
 }
