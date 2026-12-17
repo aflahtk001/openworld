@@ -1,4 +1,5 @@
 import { islands, bridges, destinations, spirits, doors } from './land.js'
+import { benches } from './seating.js'
 import { bounds, terrainHeight, winter, roads } from './terrain.js'
 import { basins, waterLevel } from './headwaters.js'
 import { pi, clamp } from './art.js'
@@ -470,7 +471,7 @@ export function interfacePanels({
   }
   function map() {
     show(`<div class="map-window">
-      <h1>Crescent Isles</h1>
+      <h1>Westeros</h1>
       <div class="atlas">
         <canvas width="${mapWidth}" height="${mapHeight}"></canvas>
         <button class="map-zoom">+ Valley</button>
@@ -531,11 +532,13 @@ export function interfacePanels({
         route.replaceChildren()
         selectPin(pin)
         addRouteAction(route, 'Teleport to ' + d.name, () => travel(d))
+        const bench = benches.get(d.name)
+        if (bench) addRouteAction(route, 'Visit seating area', () => travel(bench.places[1].stand))
         for (const b of basins) {
-          const destination = b.name === 'Lake Willow' ? 'Willowbank' : b.name
+          const destination = b.name === 'Gods Eye' ? 'Oldtown' : b.name
           if (d.name !== destination) continue
-          const label = b.name === 'Sakura Bay' ? (b.x < 0 ? 'West falls' : 'East falls')
-            : b.name === 'Lake Willow' ? 'Willow falls' : 'Upper lake'
+          const label = b.name === 'King’s Landing' ? (b.x < 0 ? 'West falls' : 'East falls')
+            : b.name === 'Gods Eye' ? 'Gods Eye falls' : 'Upper lake'
           addRouteAction(route, label + ' · 360°', () => visitFalls(b))
         }
         for (const n of d.lanterns ?? []) {
@@ -579,16 +582,17 @@ export function interfacePanels({
   function paused(complete = false) {
     show(`<div class="pause-window">
       <div class="ornament">✧</div><h1>${complete ? 'The Seven Lights' : 'Veil of Lanterns'}</h1>
-      <p>${complete ? 'All seven spirits have returned. Their lights now shine above Sakura Bay. Explore freely or revisit the islands from your map.' : 'Follow the gold diamond to find the seven spirit lanterns. Some are hidden inside buildings.'}</p>
+      <p>${complete ? 'All seven spirits have returned. Their lights now shine above King’s Landing. Explore freely or revisit the islands from your map.' : 'Follow the gold diamond to find the seven spirit lanterns. Some are hidden inside buildings.'}</p>
       <div class="instructions">
         <span>Move</span><b>W A S D</b><span>Look around</span><b>Drag or arrow keys</b>
         <span>Run · Jump</span><b>Shift · Space</b><span>Enter · Collect · Sail</span><b>E</b>
+        <span>Sit by a bench · Stand up</span><b>E</b>
         <span>Zoom camera</span><b>Scroll</b><span>Map and teleport</span><b>M</b>
         <span>Sound · Pause</span><b>F · Esc</b>
       </div>
       <button class="primary" id="resume">Resume exploring</button>
       <button id="goMap">World map</button>
-      <button id="return">Return to Sakura Bay</button>
+      <button id="return">Return to King’s Landing</button>
       <button id="resetProgress" class="reset-btn">Reset local progress</button>
       </div>`)
     $('resume').onclick = close
@@ -610,7 +614,7 @@ export function interfacePanels({
         onResetProgress()
       } else {
         progress.found.length = 0
-        progress.visited.splice(0, progress.visited.length, 'Sakura Bay')
+        progress.visited.splice(0, progress.visited.length, 'King’s Landing')
         try {
           localStorage.removeItem('lanterns-progress-v1')
         } catch {}

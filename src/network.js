@@ -333,7 +333,7 @@ export function createNetwork({
     }
   }
 
-  function sendMove(state) {
+  function sendMove(state, force = false) {
     if (!socket || !socket.connected || !joined || !state) return
     const next = normalizeMoveState(state)
     const now = performance.now()
@@ -346,7 +346,7 @@ export function createNetwork({
       next.seat !== lastSent.seat
     const elapsed = now - lastSentAt
 
-    if (changedState || elapsed >= MOVE_INTERVAL_MS) {
+    if (force || changedState || elapsed >= MOVE_INTERVAL_MS) {
       clearMoveTimer()
       socket.emit('player:move', next)
       lastSent = next
@@ -534,6 +534,12 @@ export function createNetwork({
     },
     join,
     sendMove,
+    sit(state) {
+      if (!joined || !socket?.connected) return { ok: false, error: 'Waiting for the server to reconnect.' }
+      // Flush the last walking position before asking the server to choose a seat.
+      sendMove(state, true)
+      return emitWithAck('player:sit', {}, 'Could not sit down.')
+    },
     syncProgress,
     boardBoat,
     sendBoatMove,

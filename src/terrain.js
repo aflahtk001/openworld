@@ -211,7 +211,7 @@ function basin(x, z, cx, cz, w, d) {
   return (hypot((x - cx) / w, (z - cz) / d) - 1) * min(w, d)
 }
 function northRiver(z) {
-  // Pass under the stone bridge and skirt the western edge of Briar Glen.
+  // Pass under the stone bridge and skirt the western edge of Duskendale.
   const river = 8 + 24 * sin((z + 210) * 0.041) + 8 * sin((z + 210) * 0.078)
   return mix(8 - 9 * sin((z + 210) * 0.07), river, smooth(abs(z + 210), 40, 76))
 }

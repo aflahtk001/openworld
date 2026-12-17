@@ -1,4 +1,5 @@
 import * as T from 'three'
+import { buildBenches } from './benches.js'
 import { Builder, V, pi, rand, pick, cos, sin, abs, timber, brick, unlit, paint, stone } from './art.js'
 import { atmosphere } from './atmosphere.js'
 import { islands, bridges, collisionMap, indexWalls } from './land.js'
@@ -286,6 +287,7 @@ export function makeWorld() {
     updates.push(boat(b, x, z, 1.13, boats))
   countryside(b, updates)
   caveEntrance(b)
+  buildBenches(b, -1)
   b.finish()
   indexWalls(walls)
   return {

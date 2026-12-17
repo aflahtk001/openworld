@@ -1,4 +1,5 @@
 import { mkdir, readFile, rename, writeFile } from 'node:fs/promises'
+import { placeName } from './names.js'
 import path from 'node:path'
 
 const MAX_REPORTS_STORED = 200
@@ -13,12 +14,12 @@ function normalizeFound(raw) {
 }
 
 function normalizeVisited(raw) {
-  const out = new Set(['Sakura Bay'])
+  const out = new Set(['King’s Landing'])
   if (Array.isArray(raw)) {
     for (const item of raw) {
       if (typeof item === 'string') {
         const clean = item.replace(/[\u0000-\u001F\u007F]/g, '').trim().slice(0, 48)
-        if (clean) out.add(clean)
+        if (clean) out.add(placeName(clean))
       }
       if (out.size >= 50) break
     }

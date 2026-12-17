@@ -79,7 +79,7 @@ function fairyLights(b, x1, x2, z, y, drop) {
 
 export function decorate(b, snow) {
   for (const s of [-1, 1]) {
-    for (const z of [1.83, -15.24, -29]) flowerBox(b, s * 10, z, 4.62)
+    for (const z of [-4.1, -15.24, -29]) flowerBox(b, s * 10, z, 4.62)
     flowerBox(b, s * 18, 3.05, 5)
     flowerBox(b, s * 21, 23, 6)
     for (const z of [-20, 25]) market(snow, 103 + s * 6.76, z, 2.7, true)

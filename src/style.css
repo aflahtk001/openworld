@@ -476,6 +476,64 @@ nav #voiceToggle[data-voice-state='error'] {
   border-color: #f08a7ccc;
   color: #ffd3cb;
 }
+#voiceControls {
+  position: relative;
+}
+#voiceStatus {
+  position: absolute;
+  top: calc(100% + 6px);
+  left: 0;
+  z-index: 2;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 28px;
+  padding: 0 10px;
+  border: 1px solid #aab3d855;
+  border-radius: 999px;
+  background: #0d1230a8;
+  color: #cbd2ec;
+  font-size: 11px;
+  letter-spacing: 0.03em;
+  white-space: nowrap;
+}
+#voiceStatus[hidden] {
+  display: none;
+}
+#voiceStatus::before {
+  content: '';
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: currentColor;
+}
+#voiceStatus[data-state='ok'] {
+  border-color: #76e3a8aa;
+  color: #b9f5d3;
+}
+#voiceStatus[data-state='wait'] {
+  border-color: #ffcf6e99;
+  color: #ffe2a3;
+}
+#voiceStatus[data-state='wait']::before {
+  animation: voice-pulse 1s ease-in-out infinite;
+}
+#voiceStatus[data-state='bad'] {
+  border-color: #f08a7ccc;
+  color: #ffd3cb;
+}
+@keyframes voice-pulse {
+  50% {
+    opacity: 0.25;
+  }
+}
+@media (max-width: 820px), (pointer: coarse) {
+  #voiceStatus {
+    height: 24px;
+    padding: 0 8px;
+    font-size: 10px;
+  }
+}
 nav #pttToggle {
   padding: 0 10px;
   font-size: 11px;

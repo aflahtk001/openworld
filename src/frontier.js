@@ -1,19 +1,19 @@
 // Trail junctions and landmarks use world coordinates, shared by the atlas,
 // the walking surface and the forest clearings.
 const overlook = { x: 313, z: -499 }
-export const caveMouth = { name: 'Horror Cave', x: -335, z: -542, level: 18, radius: 10 }
+export const caveMouth = { name: 'Harrenhal', x: -335, z: -542, level: 18, radius: 10 }
 export const trailheads = [
   { name: caveMouth.name, x: caveMouth.x, z: -529, pitch: 0.018 },
-  { name: 'Aurora Pines', x: 174, z: -370 },
-  { name: 'Frostpine Lodge', x: -560, z: -430 },
-  { name: 'Silver Plain', x: -124, z: -424, pitch: 0.012 },
-  { name: 'Larch Pass', ...overlook, heading: 2.42, pitch: 0.335 },
-  { name: 'Starlit Tarn', x: 542, z: -408 },
-  { name: 'Copperwood', x: -584, z: -94 },
-  { name: 'Fern Hollow', x: 598, z: 204 },
-  { name: 'Firefly Marsh', x: -481, z: 434 },
-  { name: 'Stonewatch', x: 76, z: 468 },
-  { name: 'Suncrest Mill', x: 558, z: 475 },
+  { name: 'The Frostfangs', x: 174, z: -370 },
+  { name: 'Last Hearth', x: -560, z: -430 },
+  { name: 'Skagos', x: -124, z: -424, pitch: 0.012 },
+  { name: 'Bloody Gate', ...overlook, heading: 2.42, pitch: 0.335 },
+  { name: 'Stoney Sept', x: 542, z: -408 },
+  { name: 'Casterly Rock', x: -584, z: -94 },
+  { name: 'Driftmark', x: 598, z: 204 },
+  { name: 'Dornish Marshes', x: -481, z: 434 },
+  { name: 'Hellholt', x: 76, z: 468 },
+  { name: 'Sunspear', x: 558, z: 475 },
 ]
 export const ponds = [
   { x: -284, z: -457, w: 78, d: 49 },
@@ -33,9 +33,9 @@ export const crossings = [
   { x: 520, z: 58, w: 5, d: 30, y: 2.6, rise: 0, arch: 1.14, stone: true },
 ]
 export const lodges = [
-  { x: -560, z: -442, level: 7, radius: 11, name: 'Frostpine Lodge', style: 'cabin' },
+  { x: -560, z: -442, level: 7, radius: 11, name: 'Last Hearth', style: 'cabin' },
   { x: 406, z: -485, level: 6, radius: 10, name: 'Spruce Cabin', style: 'cabin' },
-  { x: -599, z: -104, level: 7, radius: 11, name: 'Copperwood Inn', style: 'round' },
+  { x: -599, z: -104, level: 7, radius: 11, name: 'Casterly Rock Inn', style: 'round' },
   { x: 606, z: 190, level: 5, radius: 10, name: 'Fern Cottage', style: 'round' },
   { x: -117, z: 411, level: 7, radius: 10, name: 'Hazel Farm', style: 'farm' },
   { x: 573, z: 461, level: 9, radius: 10, name: 'Suncrest Farm', style: 'farm' },
@@ -129,7 +129,7 @@ const routes = [
   [[598,204],[566,152],[523,128],[520,84],[520,32],[500,-17],[538,-74],[554,-192]],
   [[520,32],[596,6],[664,27],[735,-53],[739,-177],[693,-210],[594,-249]],
   [[331,-22],[406,5],[458,-42],[500,-17]],
-  // Silver Plain, the pass and the short spur to the overlook.
+  // Skagos, the pass and the short spur to the overlook.
   [[-161,-398],[-146,-414],[-124,-424]],
   [[-79,-389],[-94,-411],[-124,-424]],
   [[-124,-424],[-124,-451]],

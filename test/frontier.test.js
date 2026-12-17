@@ -35,10 +35,10 @@ test('the same mixed groves, open plain and high pass appear for every player', 
   assert.ok(!north.some((t) => Math.hypot(t.x + 124, t.z + 424) < 35))
   for (let x = -150; x <= -100; x += 3)
     for (let z = -449; z <= -399; z += 3) {
-      assert.ok(Math.abs(terrainHeight(x, z) - 5) < 1, 'Silver Plain must stay level')
+      assert.ok(Math.abs(terrainHeight(x, z) - 5) < 1, 'Skagos must stay level')
     }
   assert.ok(terrainHeight(303, -522) > 35)
-  const pass = trailheads.find((place) => place.name === 'Larch Pass')
+  const pass = trailheads.find((place) => place.name === 'Bloody Gate')
   const height = terrainHeight(pass.x, pass.z)
   assert.ok(height > 36)
   for (let d = 1; d <= 45; d++) {

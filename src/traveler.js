@@ -348,13 +348,15 @@ export function traveler(options = {}) {
         shoulder.rotation.z = s * (2.25 + 0.25 * sin(t * 11))
         shoulder.rotation.x = 0.35
       }
-    } else if (activeEmote === 'sit') {
-      body.position.y = -0.46 + 0.015 * sin(t * 2)
+    } else if (activeEmote === 'sit' || activeEmote === 'bench' || activeEmote === 'cushion') {
+      const seated = activeEmote !== 'sit'
+      const low = activeEmote === 'cushion'
+      body.position.y = (seated ? -0.28 : -0.46) + 0.012 * sin(t * 2)
       torso.rotation.x = 0.04
       for (const { hip, knee, shoulder, s } of limbs) {
-        hip.rotation.x = 1.32
-        knee.rotation.x = -1.45
-        shoulder.rotation.x = 0.35
+        hip.rotation.x = low ? 1.55 : seated ? 1.42 : 1.32
+        knee.rotation.x = low ? -0.58 : -1.45
+        shoulder.rotation.x = seated ? 0.54 : 0.35
         shoulder.rotation.z = s * 0.22
       }
     } else if (activeEmote === 'lantern') {

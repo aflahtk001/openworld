@@ -1,4 +1,5 @@
 import { fireworkRegistry } from './src/fireworkRegistry.js'
+import { nearbySeating } from './src/seating.js'
 import { createHmac, timingSafeEqual } from 'node:crypto'
 import { readFileSync } from 'node:fs'
 import { readFile } from 'node:fs/promises'
@@ -72,10 +73,10 @@ const DEFAULT_VOICE = Object.freeze({
 })
 
 const EVENT_SPOTS = [
-  { id: 'sakura', name: 'Sakura Bay Lantern Gathering', x: 0, z: 20 },
-  { id: 'shrine', name: 'Hoshino Shrine Blessing', x: 0, z: 58 },
-  { id: 'falls', name: 'Jade Falls Chorus', x: -85, z: -2 },
-  { id: 'summit', name: 'Arashi Summit Beacon', x: -5, z: -286 },
+  { id: 'sakura', name: 'King’s Landing Lantern Gathering', x: 0, z: 20 },
+  { id: 'shrine', name: 'Dragonstone Blessing', x: 0, z: 58 },
+  { id: 'falls', name: 'Highgarden Chorus', x: -85, z: -2 },
+  { id: 'summit', name: 'The Eyrie Beacon', x: -5, z: -286 },
 ]
 
 const ALLOWED_COATS = new Set(['indigo', 'crimson', 'jade', 'violet', 'slate', 'amber'])
@@ -197,7 +198,7 @@ function sanitizeFoundList(raw) {
 }
 
 function sanitizeVisitedList(raw) {
-  const out = new Set(['Sakura Bay'])
+  const out = new Set(['King’s Landing'])
   if (Array.isArray(raw)) {
     for (const item of raw) {
       if (typeof item === 'string') {
@@ -588,7 +589,7 @@ io.on('connection', (socket) => {
       ...(Array.isArray(payload?.found) ? payload.found : []),
     ])
     const mergedVisited = sanitizeVisitedList([
-      ...(saved?.visited || ['Sakura Bay']),
+      ...(saved?.visited || ['King’s Landing']),
       ...(Array.isArray(payload?.visited) ? payload.visited : []),
     ])
 
@@ -613,6 +614,7 @@ io.on('connection', (socket) => {
       name,
       ...state,
       avatar,
+      seatId: null,
       emote: null,
       voice: { ...DEFAULT_VOICE },
     }
@@ -671,7 +673,7 @@ io.on('connection', (socket) => {
       ...(Array.isArray(payload?.found) ? payload.found : []),
     ])
     const mergedVisited = sanitizeVisitedList([
-      ...(saved?.visited || ['Sakura Bay']),
+      ...(saved?.visited || ['King’s Landing']),
       ...(Array.isArray(payload?.visited) ? payload.visited : []),
     ])
     const updated = storage.saveProfile({
@@ -712,7 +714,7 @@ io.on('connection', (socket) => {
       name: player.name,
       avatar: player.avatar,
       found: saved?.found || [],
-      visited: saved?.visited || ['Sakura Bay'],
+      visited: saved?.visited || ['King’s Landing'],
       stats: {
         visits: saved?.stats?.visits || 1,
         lastSeen: Date.now(),
@@ -722,11 +724,31 @@ io.on('connection', (socket) => {
     socket.broadcast.emit('player:avatar', { id: player.id, avatar: player.avatar })
   })
 
+  socket.on('player:sit', (_, ack) => {
+    if (typeof ack !== 'function') return
+    const player = getActivePlayer()
+    if (!player) return ack({ ok: false, error: 'Join the valley first.' })
+    if (player.seatId) return ack({ ok: true, seatId: player.seatId })
+    if (!allowAction(moveRateLimits, player.id, MOVE_WINDOW_MS, MOVE_MAX_MESSAGES))
+      return ack({ ok: false, error: 'Please wait before sitting again.' })
+
+    // Assign synchronously from live players so two travelers cannot claim one spot.
+    const choice = nearbySeating(player, players.values())
+    if (!choice) return ack({ ok: false, error: 'Move closer to a seat.' })
+    if (!choice.seat) return ack({ ok: false, error: 'All seats here are taken.' })
+    const { id, x, y, z, rotY } = choice.seat
+    Object.assign(player, { x, y, z, rotY, speed: 0, seatId: id, emote: null })
+    broadcastMove(player)
+    ack({ ok: true, seatId: id })
+  })
+
   socket.on('player:move', (state) => {
     const player = getActivePlayer()
     if (!player || !isValidMoveState(state)) return
     if (!allowAction(moveRateLimits, player.id, MOVE_WINDOW_MS, MOVE_MAX_MESSAGES)) return
 
+    // Seated clients pause movement updates until they stand or travel.
+    player.seatId = null
     player.x = clamp(state.x, bounds.west, bounds.east)
     player.y = clamp(state.y, -10, 180)
     player.z = clamp(state.z, bounds.north, bounds.south)
@@ -737,7 +759,10 @@ io.on('connection', (socket) => {
     player.room = state.room
     if (state.boatId !== undefined) player.boatId = state.boatId
     if (state.seat !== undefined) player.seat = state.seat
+    broadcastMove(player)
+  })
 
+  function broadcastMove(player) {
     socket.broadcast.emit('player:moved', {
       id: player.id,
       x: player.x,
@@ -750,10 +775,11 @@ io.on('connection', (socket) => {
       room: player.room,
       boatId: player.boatId,
       seat: player.seat,
+      seatId: player.seatId,
     })
 
     updateWorldEventParticipants()
-  })
+  }
 
   socket.on('boat:board', (payload, ack) => {
     const reply = typeof ack === 'function' ? ack : () => {}
@@ -763,6 +789,7 @@ io.on('connection', (socket) => {
       return
     }
 
+    if (player.seatId) return reply({ ok: false, error: 'Stand up before boarding.' })
     if (!allowAction(boatRateLimits, player.id, BOAT_BOARD_WINDOW_MS, BOAT_BOARD_MAX)) {
       reply({ ok: false, error: 'Please wait before boarding again.' })
       return
@@ -917,7 +944,7 @@ io.on('connection', (socket) => {
       name: player.name,
       avatar: player.avatar,
       found: sanitizeFoundList([...(saved?.found || []), index]),
-      visited: saved?.visited || ['Sakura Bay'],
+      visited: saved?.visited || ['King’s Landing'],
       stats: {
         visits: saved?.stats?.visits || 1,
         lastSeen: Date.now(),

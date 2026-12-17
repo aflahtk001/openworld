@@ -9,7 +9,7 @@ const { lerp, smoothstep: smooth } = MathUtils
 export const gridStep = 1.5
 export const basins = [
   {
-    name: 'Mistveil Falls',
+    name: 'Riverrun',
     x: -157.5,
     z: -240,
     level: 29,
@@ -25,7 +25,7 @@ export const basins = [
     ],
   },
   {
-    name: 'Jade Falls',
+    name: 'Highgarden',
     x: -87,
     z: -43.5,
     level: 21,
@@ -41,7 +41,7 @@ export const basins = [
     ],
   },
   {
-    name: 'Lake Willow',
+    name: 'Gods Eye',
     x: -265.5,
     z: -88.5,
     level: 19,
@@ -53,7 +53,7 @@ export const basins = [
     outlets: [[0, 4.5]],
   },
   ...[-1, 1].map((side) => ({
-    name: 'Sakura Bay',
+    name: 'King’s Landing',
     x: side * 51,
     z: -34.5,
     level: side < 0 ? 23 : 26,

@@ -51,39 +51,39 @@ export function region(x, z) {
     if (hypot(x - place.x, z - place.z) < 50) return place.name
   }
   if (z < valley.north) {
-    if (x > -225 && x < -38 && z > -512) return 'Silver Plain'
-    if (x > 245 && x < 393 && z < -445) return 'Larch Pass'
-    return x < -240 ? 'Frostpine Forest' : x > 370 ? 'Starlit Woods' : 'Aurora Pines'
+    if (x > -225 && x < -38 && z > -512) return 'Skagos'
+    if (x > 245 && x < 393 && z < -445) return 'Bloody Gate'
+    return x < -240 ? 'The Haunted Forest' : x > 370 ? 'The Kingswood' : 'The Frostfangs'
   }
-  if (z > valley.south) return x < -310 ? 'Firefly Marsh' : x > 400 ? 'Suncrest Hills' : 'Stonewatch Ridge'
-  if (x < valley.west) return 'Copperwood'
-  if (x > valley.east) return 'Fern Hollow'
+  if (z > valley.south) return x < -310 ? 'Dornish Marshes' : x > 400 ? 'Red Mountains' : 'The Boneway'
+  if (x < valley.west) return 'Casterly Rock'
+  if (x > valley.east) return 'Driftmark'
   const basin = basinAt(x, z)
   if (basin) return basin.name
-  if (atPeak(x, z)) return 'Arashi Summit'
-  if (onMountain(x, z)) return 'Mount Arashi'
-  if (x > 191 && x < 277 && z < -64 && z > -213) return z < -152 ? 'Frostspire Keep' : 'Snowbell Village'
-  if (x >= -111 && x < -48 && abs(z) < 58) return 'Jade Falls'
-  if (abs(x) < 48 && z > 39 && z < 89) return 'Hoshino Shrine'
-  if (abs(x) < 48 && z <= -28 && z > -78) return 'Skyflower Temple'
-  if (abs(x) < 61 && abs(z) < 50) return 'Sakura Bay'
-  if (hypot(x + 255, z - 42) < 44) return 'Willowbank'
-  if (hypot(x - 248, z - 202) < 48) return 'Amberfield'
-  if (hypot(x - 47, z + 216) < 42) return 'Briar Glen'
-  if (hypot(x + 229, z - 144) < 42) return 'Stillwater Camp'
-  if (hypot(x + 155, z + 203) < 78) return 'Mistveil Falls'
-  if (hypot(x + 254, z + 46) < 91) return 'Lake Willow'
-  if (hypot(x - 111, z - 133) < 98) return 'Sunmirror Lake'
-  if (x > 159 && z < -54) return 'Northwind Pass'
-  if (x < -105) return 'Wilderwood'
-  if (z < -70) return 'Silver River'
-  return 'Clover Downs'
+  if (atPeak(x, z)) return 'The Eyrie'
+  if (onMountain(x, z)) return 'Mountains of the Moon'
+  if (x > 191 && x < 277 && z < -64 && z > -213) return z < -152 ? 'Winterfell' : 'Wintertown'
+  if (x >= -111 && x < -48 && abs(z) < 58) return 'Highgarden'
+  if (abs(x) < 48 && z > 39 && z < 89) return 'Dragonstone'
+  if (abs(x) < 48 && z <= -28 && z > -78) return 'Great Sept of Baelor'
+  if (abs(x) < 61 && abs(z) < 50) return 'King’s Landing'
+  if (hypot(x + 255, z - 42) < 44) return 'Oldtown'
+  if (hypot(x - 248, z - 202) < 48) return 'Rosby'
+  if (hypot(x - 47, z + 216) < 42) return 'Duskendale'
+  if (hypot(x + 229, z - 144) < 42) return 'Hardhome'
+  if (hypot(x + 155, z + 203) < 78) return 'Riverrun'
+  if (hypot(x + 254, z + 46) < 91) return 'Gods Eye'
+  if (hypot(x - 111, z - 133) < 98) return 'Shipbreaker Bay'
+  if (x > 159 && z < -54) return 'Moat Cailin'
+  if (x < -105) return 'The Wolfswood'
+  if (z < -70) return 'The Trident'
+  return 'The Crownlands'
 }
 export const doors = [
-  { name: 'Skyflower Temple', room: 'Hall of Wishes', x: 2, z: -36.5 },
+  { name: 'Great Sept of Baelor', room: 'Hall of Wishes', x: 2, z: -36.5 },
   { name: 'Tea House', room: 'Tea House', x: 21, z: -5.5 },
   { name: 'Hearthside Inn', room: 'Hearthside Inn', x: 91 + snowOffset.x, z: -5.5 + snowOffset.z },
-  { name: 'Frostspire Keep', room: 'Winter Ballroom', x: 103 + snowOffset.x, z: -67 + snowOffset.z },
+  { name: 'Winterfell', room: 'Winter Ballroom', x: 103 + snowOffset.x, z: -67 + snowOffset.z },
   ...cottages.map(({ x, z, name, style }) => ({
     x,
     z: z + (style === 'round' ? 4.35 : 3.91),
@@ -99,8 +99,8 @@ export const doors = [
     z: settlements[0].z - 20,
   },
   {
-    name: 'Amberfield Mill',
-    room: 'Amberfield Mill',
+    name: 'Rosby Mill',
+    room: 'Rosby Mill',
     style: 'mill',
     x: settlements[1].x - 2,
     z: settlements[1].z - 19,
@@ -120,33 +120,33 @@ export const doors = [
     room: name,
     style,
   })),
-  { name: 'Suncrest Mill', room: 'Suncrest Mill', x: 558, z: 462, style: 'mill' },
+  { name: 'Sunspear', room: 'Sunspear', x: 558, z: 462, style: 'mill' },
   { name: caveMouth.name, room: 'The Hollow', x: caveMouth.x, z: caveMouth.z, style: 'cave' },
 ]
 export const spirits = [
   { name: 'The waterfront', x: -6, z: 0.9 },
   { name: 'Tea House', x: 21, z: -5.5, room: 1 },
   { name: 'Hall of Wishes', x: 2, z: -36.5, room: 0 },
-  { name: 'Jade Falls', x: -88, z: -16 },
-  { name: 'Hoshino Shrine', x: 0, z: 72 },
+  { name: 'Highgarden', x: -88, z: -16 },
+  { name: 'Dragonstone', x: 0, z: 72 },
   { name: 'Hearthside Inn', x: doors[2].x, z: doors[2].z, room: 2 },
   { name: 'Winter Ballroom', x: doors[3].x, z: doors[3].z, room: 3 },
 ]
 export const destinations = [
-  { name: 'Sakura Bay', ...home, lanterns: [0, 1] },
-  { name: 'Skyflower Temple', x: 2, z: -28, lanterns: [2] },
-  { name: 'Jade Falls', x: -88, z: -4, lanterns: [3] },
-  { name: 'Hoshino Shrine', x: 0, z: 53, heading: pi, lanterns: [4] },
-  { name: 'Snowbell Village', x: 103 + snowOffset.x, z: 17 + snowOffset.z, lanterns: [5] },
-  { name: 'Frostspire Keep', x: 103 + snowOffset.x, z: -62 + snowOffset.z, lanterns: [6] },
-  { name: 'Willowbank', x: -255, z: 58 },
-  { name: 'Briar Glen', x: 47, z: -193 },
-  { name: 'Amberfield', x: 248, z: 224 },
-  { name: 'Mistveil Falls', x: -154, z: -152 },
-  { name: 'Stillwater Camp', x: -232, z: 178, heading: 0.35 },
-  { name: 'Sunmirror Lake', x: 108, z: 197 },
-  { name: 'Mount Arashi', ...trailhead },
-  { name: 'Arashi Summit', x: summit.x, z: summit.z - 9, heading: 0.14 },
+  { name: 'King’s Landing', ...home, lanterns: [0, 1] },
+  { name: 'Great Sept of Baelor', x: 2, z: -28, lanterns: [2] },
+  { name: 'Highgarden', x: -88, z: -4, lanterns: [3] },
+  { name: 'Dragonstone', x: 0, z: 53, heading: pi, lanterns: [4] },
+  { name: 'Wintertown', x: 103 + snowOffset.x, z: 17 + snowOffset.z, lanterns: [5] },
+  { name: 'Winterfell', x: 103 + snowOffset.x, z: -62 + snowOffset.z, lanterns: [6] },
+  { name: 'Oldtown', x: -255, z: 58 },
+  { name: 'Duskendale', x: 47, z: -193 },
+  { name: 'Rosby', x: 248, z: 224 },
+  { name: 'Riverrun', x: -154, z: -152 },
+  { name: 'Hardhome', x: -232, z: 178, heading: 0.35 },
+  { name: 'Shipbreaker Bay', x: 108, z: 197 },
+  { name: 'Mountains of the Moon', ...trailhead },
+  { name: 'The Eyrie', x: summit.x, z: summit.z - 9, heading: 0.14 },
   ...trailheads,
 ]
 

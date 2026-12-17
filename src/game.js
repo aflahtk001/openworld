@@ -15,10 +15,12 @@ import { interfacePanels } from './interface.js'
 import { createNetwork } from './network.js'
 import { createChat } from './chat.js'
 import { createVoice } from './voice.js'
+import { placeName } from './names.js'
 import { soundscape } from './audio.js'
 import { ground, home, doors, spirits, region, blocked, bridgeRails, nearbyWalls } from './land.js'
 import { atPeak, aurora, onMountain, summit, terrainHeight, winter } from './terrain.js'
 import { basinAt, lakeArrival, waterLevel } from './headwaters.js'
+import { nearbySeating, seats } from './seating.js'
 
 const $ = (id) => document.getElementById(id)
 const canvas = $('world')
@@ -29,12 +31,20 @@ if (!context) {
 }
 const renderer = new T.WebGLRenderer({ canvas, context })
 const camera = new T.PerspectiveCamera(55, 1, 0.065, 1300)
+// First-person view puts the camera at the traveler's eyes. The choice is
+// remembered, but the chase camera still takes over on boats, seats and
+// panoramas, and inside the Hollow whose scares are tuned for it.
+const VIEW_KEY = 'lanterns-view-v1'
+let firstPerson = false
+try {
+  firstPerson = localStorage.getItem(VIEW_KEY) === 'first'
+} catch {}
 function resize() {
   const ratio = min(devicePixelRatio, 1.6, Math.sqrt(2600000 / (innerWidth * innerHeight)))
   renderer.setPixelRatio(ratio)
   renderer.setSize(innerWidth, innerHeight, false)
   camera.aspect = innerWidth / innerHeight
-  camera.fov = camera.aspect < 0.85 ? 70 : 55
+  camera.fov = firstPerson ? (camera.aspect < 0.85 ? 82 : 75) : camera.aspect < 0.85 ? 70 : 55
   camera.updateProjectionMatrix()
 }
 resize()
@@ -105,17 +115,19 @@ let room = -1,
   lastEventRefresh = 0,
   localEmote = null,
   localEmoteUntil = 0,
+  localSeat = null,
+  seatRequest = null,
   currentHeroAvatar = null,
   sharedLanterns = [],
   currentWorldEvent = null,
   boatActionPending = false
-const progress = { found: [], visited: ['Sakura Bay'] }
+const progress = { found: [], visited: ['King’s Landing'] }
 const key = 'lanterns-progress-v1'
 try {
   const data = JSON.parse(localStorage.getItem(key))
   if (Array.isArray(data?.found) && Array.isArray(data?.visited)) {
     progress.found = spirits.map((_, i) => i).filter((i) => data.found.includes(i))
-    progress.visited.push(...data.visited.filter((name) => name !== 'Sakura Bay'))
+    progress.visited.push(...data.visited.map(placeName).filter((name, i, all) => name !== 'King’s Landing' && all.indexOf(name) === i))
   }
 } catch {}
 function save() {
@@ -155,6 +167,7 @@ function setPanorama(view) {
 }
 function teleport(index, location, heading = 0) {
   stop()
+  clearSeat()
   if (panorama) setPanorama(null)
   if (sea.active) {
     const bid = sea.boatId
@@ -196,13 +209,19 @@ function teleport(index, location, heading = 0) {
   syncAllRemotesScene()
   if (joinedOnline) {
     refreshOnlinePlayers()
-    network.sendMove(getLocalState())
+    network.sendMove(getLocalState(), true)
   }
 }
 
 function meetPlayer(target) {
   if (!target) return
   const live = (target.id != null ? remotePlayers.get(target.id) : null) || target
+  const seat = seats.get(live.seatId)
+  if (seat) {
+    teleport(seat.room, seat.stand, seat.stand.heading)
+    notify(`Joined near ${live.name || 'friend'}`)
+    return
+  }
   const angle = typeof live.rotY === 'number' && Number.isFinite(live.rotY) ? live.rotY : 0
   const fx = typeof live.pos?.x === 'number' ? live.pos.x : typeof live.x === 'number' ? live.x : home.x
   const fz = typeof live.pos?.z === 'number' ? live.pos.z : typeof live.z === 'number' ? live.z : home.z
@@ -247,7 +266,7 @@ const panels = interfacePanels({
   onMeetPlayer: meetPlayer,
   onResetProgress: () => {
     progress.found.length = 0
-    progress.visited.splice(0, progress.visited.length, 'Sakura Bay')
+    progress.visited.splice(0, progress.visited.length, 'King’s Landing')
     tracked = null
     save()
     if (joinedOnline) {
@@ -319,7 +338,14 @@ function triggerEmoteOrReaction(emote, reaction) {
     if (joinedOnline) network.sendEmote(null, reaction)
     return
   }
-  if (!emote) return
+  if (!emote || seatRequest) return
+  if (localSeat) {
+    standUp()
+    if (emote === 'sit') return
+  } else if (emote === 'sit' && !panorama && !sea.active && !boatActionPending && seatingHere()) {
+    sitDown()
+    return
+  }
   if (localEmote === emote) setLocalEmote(null, true)
   else setLocalEmote(emote, true)
 }
@@ -344,6 +370,53 @@ function getLocalState() {
     boatId: sea.active && sea.boatId >= 0 ? sea.boatId : null,
     seat: sea.active ? sea.seat : -1,
   }
+}
+
+function seatingHere() {
+  return nearbySeating(getLocalState(), remotePlayers.values())
+}
+
+function clearSeat() {
+  if (!localSeat && !seatRequest) return
+  localSeat = seatRequest = null
+  chat.setActiveEmote(null)
+  nearby = null
+  $('use').hidden = true
+}
+
+function standUp() {
+  if (localSeat) {
+    const { x, z } = localSeat.stand
+    player.set(x, floor(x, z), z)
+  }
+  clearSeat()
+  // Resuming movement also releases the reservation, including a pending one.
+  if (joinedOnline) network.sendMove(getLocalState(), true)
+}
+
+async function sitDown() {
+  if (seatRequest || localSeat || frozen()) return
+  const choice = seatingHere()
+  if (!choice) return
+  if (!choice.seat) return notify('All seats here are taken.')
+  stop()
+  setLocalEmote(null)
+  currentSpeed = velocity = 0
+  let seat = choice.seat
+  if (joinedOnline) {
+    const request = network.sit(getLocalState())
+    seatRequest = request
+    const result = await request
+    if (seatRequest !== request) return
+    seatRequest = null
+    seat = seats.get(result.seatId)
+    if (!result.ok || !seat) return notify(result.error || 'Could not sit down.')
+  }
+  localSeat = seat
+  player.set(seat.x, seat.y, seat.z)
+  resetCamera(pi - seat.rotY, 0.16)
+  hero.root.rotation.y = seat.rotY
+  chat.setActiveEmote('sit')
 }
 
 function syncRemoteScene(remote) {
@@ -410,6 +483,7 @@ function addOrUpdateRemote(p) {
       room: remoteRoom,
       boatId: remoteBoatId ?? null,
       seat: remoteSeat ?? -1,
+      seatId: p.seatId ?? null,
       emote: p.emote ?? null,
       emoteUntil: p.emote && TIMED_EMOTES.has(p.emote) ? performance.now() + 2600 : 0,
       voice: voiceState,
@@ -430,16 +504,18 @@ function addOrUpdateRemote(p) {
   }
   if (remoteBoatId !== undefined) existing.boatId = remoteBoatId
   if (remoteSeat !== undefined) existing.seat = remoteSeat
+  const changedSeat = (p.seatId ?? null) !== existing.seatId
+  existing.seatId = p.seatId ?? null
   existing.targetPos.set(x, y, z)
   existing.targetRotY = rotY
   existing.speed = speed
   existing.air = remoteAir
   existing.swimming = swimming
-  if (speed > 0.25 || remoteAir || swimming) {
+  if (changedSeat || speed > 0.25 || remoteAir || swimming) {
     existing.emote = null
     existing.emoteUntil = 0
   }
-  if (existing.room !== remoteRoom) {
+  if (changedSeat || existing.room !== remoteRoom) {
     existing.room = remoteRoom
     existing.pos.copy(existing.targetPos)
     existing.rotY = existing.targetRotY
@@ -610,18 +686,7 @@ function maybeJoinNearFriend(selfId, players) {
     chat.addSystem('Invited friend is no longer in the valley.')
     return
   }
-  const angle = typeof friend.rotY === 'number' && Number.isFinite(friend.rotY) ? friend.rotY : 0
-  const fx = typeof friend.x === 'number' && Number.isFinite(friend.x) ? friend.x : home.x
-  const fz = typeof friend.z === 'number' && Number.isFinite(friend.z) ? friend.z : home.z
-  const targetRoom = Number.isInteger(friend.room) && friend.room >= 0 && friend.room < doors.length ? friend.room : -1
-  let tx = fx + Math.cos(angle) * 2.5
-  let tz = fz + Math.sin(angle) * 2.5
-  if (targetRoom >= 0 && doors[targetRoom].style !== 'cave') {
-    tx = clamp(tx, -6.8, 6.8)
-    tz = clamp(tz, -7.8, 7.8)
-  }
-  teleport(targetRoom, { x: tx, z: tz }, angle)
-  notify(`Joined near ${friend.name || 'your friend'}!`)
+  meetPlayer(friend)
   chat.addSystem(`Joined near ${friend.name || 'your friend'}!`)
 }
 
@@ -794,6 +859,7 @@ const chat = createChat({
 const network = createNetwork({
   onFirework: change => fireworks.receive(change),
   onStatus: (status) => {
+    if ((status === 'disconnected' || status === 'reconnecting') && (localSeat || seatRequest)) standUp()
     chat.setConnectionStatus(status)
     panels.joinScreen.setStatus(status)
   },
@@ -963,7 +1029,7 @@ function openJoinPrompt() {
       })
       panels.joinScreen.close()
       if (!res.profile?.returning) {
-        chat.addSystem(`Welcome to Crescent Isles, ${name}.`)
+        chat.addSystem(`Welcome to Westeros, ${name}.`)
       }
     },
     onSolo: () => {
@@ -1103,11 +1169,6 @@ function updateQuest() {
           }
         },
       }
-    } else if (!air && atPeak(player.x, player.z)) {
-      action = {
-        label: panorama ? 'Return to trail' : 'Take in the view',
-        run: () => setPanorama(panorama ? null : summit),
-      }
     }
     doors.forEach((d, i) => {
       if (distance(d) < 3.35) action = { label: 'Enter ' + d.name, run: () => teleport(i, { x: 0, z: 3.48 }) }
@@ -1147,6 +1208,23 @@ function updateQuest() {
   if (panorama && panorama !== summit) {
     action = { label: 'Explore upper lake', run: () => setPanorama(null) }
   }
+  if (localSeat) {
+    action = { label: 'Stand up', run: standUp }
+  } else if (seatRequest) {
+    action = null
+  } else if (!action && !panorama && !sea.active && !boatActionPending) {
+    const choice = seatingHere()
+    if (choice) {
+      const label = choice.seat ? (choice.capacity === 1 ? 'Sit down' : `Sit · ${choice.available} free`) : 'Seats full'
+      action = { label, run: sitDown }
+    }
+  }
+  if (!action && !seatRequest && room < 0 && !air && atPeak(player.x, player.z)) {
+    action = {
+      label: panorama ? 'Return to trail' : 'Take in the view',
+      run: () => setPanorama(panorama ? null : summit),
+    }
+  }
   if (action?.label !== nearby?.label) {
     $('use').hidden = !action
     if (action) $('use').innerHTML = '<kbd>E</kbd>' + action.label
@@ -1156,6 +1234,7 @@ function updateQuest() {
 
 function jump() {
   if (air || frozen() || sea.active || panorama) return
+  if (localSeat || seatRequest) standUp()
   velocity = 6.7
   air = true
 }
@@ -1186,6 +1265,7 @@ window.addEventListener('keydown', (e) => {
   if (e.code === 'KeyF') music.toggle()
   if (frozen()) return
   if (e.code === 'KeyB') return $('bagButton').click()
+  if (e.code === 'KeyC') return setView(!firstPerson)
   if (e.code === 'KeyT' || e.code === 'Enter') {
     e.preventDefault()
     stop()
@@ -1217,7 +1297,7 @@ function turnCamera(horizontal, vertical) {
   fireworks.releaseCamera()
   yaw += horizontal
   movementBasis += horizontal
-  pitch = clamp(pitch + vertical, -0.54, 1.18)
+  pitch = firstPerson ? clamp(pitch + vertical, -1.4, 1.4) : clamp(pitch + vertical, -0.54, 1.18)
   following = false
   manualUntil = elapsed + 1.15
 }
@@ -1241,11 +1321,19 @@ canvas.addEventListener(
     const unit = e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? innerHeight : 1
     const horizontal = e.deltaX || (e.shiftKey ? e.deltaY : 0)
     if (abs(horizontal) >= abs(e.deltaY)) turnCamera(horizontal * unit * 0.004, 0)
+    else if (firstPerson) {
+      if (e.deltaY > 0) setView(false)
+    } else if (e.deltaY < 0 && zoom <= 2.61 && !localSeat && !sea.active && !area.hunt) setView(true)
     else zoom = clamp(zoom + e.deltaY * unit * 0.004, 2.6, 10)
   },
   { passive: false },
 )
 $('jump').onclick = jump
+$('viewButton').setAttribute('aria-pressed', String(firstPerson))
+$('viewButton').onclick = (e) => {
+  setView(!firstPerson)
+  e.currentTarget.blur()
+}
 function joystick(e) {
   if (!$('stick').hasPointerCapture(e.pointerId)) return
   const rect = $('stick').getBoundingClientRect()
@@ -1282,6 +1370,13 @@ function move(dt) {
   const forward = inputFrozen ? 0 : press('KeyW') - press('KeyS') - stick.y
   const length = hypot(side, forward)
   const moving = !inputFrozen && length > 0.1
+  if (moving && (localSeat || seatRequest)) standUp()
+  if (localSeat) {
+    hero.root.position.copy(player)
+    hero.shadow.visible = false
+    hero.update(elapsed, dt, 0, false, false, localSeat.pose)
+    return
+  }
   if (panorama) {
     if (!moving) {
       currentSpeed = 0
@@ -1311,6 +1406,10 @@ function move(dt) {
     else walk(dx * speed * dt, dz * speed * dt)
     following = drag.id === null && elapsed >= manualUntil
   } else previousInput = null
+  if (firstPerson && fpActive()) {
+    following = false
+    hero.root.rotation.y = -yaw
+  }
   if (following && drag.id === null) {
     const turn = angleDifference(-hero.root.rotation.y, yaw)
     yaw += clamp(turn * (1 - Math.exp(-dt * 4.6)), -3.4 * dt, 3.4 * dt)
@@ -1343,7 +1442,7 @@ function move(dt) {
     player.y = y
   }
   hero.root.position.copy(player)
-  hero.shadow.visible = room >= 0 || y >= waterLevel(player.x, player.z)
+  hero.shadow.visible = (room >= 0 || y >= waterLevel(player.x, player.z)) && !(firstPerson && fpActive())
   hero.shadow.position.set(player.x, y + 0.045, player.z)
   const { x, z } = player
   hero.shadow.quaternion.setFromUnitVectors(
@@ -1390,7 +1489,24 @@ function surface() {
 
 function cameraDistance() {
   if (sea.active) return zoom + 6
+  if (localSeat && room < 0) {
+    const fit = 3.1 / (Math.tan(camera.fov * pi / 360) * camera.aspect)
+    return min(zoom * max(1, fit / 7.45), max(6.55, fit))
+  }
   return room < 0 ? zoom : min(zoom, area.hunt ? 5.55 : 4.3)
+}
+const fpActive = () => !panorama && !localSeat && !sea.active && !area.hunt
+function setView(first) {
+  if (first === firstPerson) return
+  firstPerson = first
+  try {
+    localStorage.setItem(VIEW_KEY, first ? 'first' : 'third')
+  } catch {}
+  if (!first) pitch = clamp(pitch, -0.54, 1.18)
+  boomLength = first ? 0.3 : boomLength
+  resize()
+  $('viewButton')?.setAttribute('aria-pressed', String(first))
+  notify(first ? 'First-person view (C or scroll out to leave)' : 'Third-person view')
 }
 function look(dt) {
   if (panorama) {
@@ -1417,9 +1533,24 @@ function look(dt) {
   focus.x = damp(focus.x, player.x, 17, dt)
   focus.z = damp(focus.z, player.z, 17, dt)
   focus.y = damp(focus.y, player.y, air ? 5 : 10, dt)
+  if (firstPerson && fpActive()) {
+    hero.root.visible = false
+    boomLength = 0.3
+    const level = room < 0 ? waterLevel(focus.x, focus.z) : -Infinity
+    camera.position.set(focus.x, max(focus.y + 1.62, level + 0.4), focus.z)
+    camera.position.x += sin(yaw) * 0.12
+    camera.position.z -= cos(yaw) * 0.12
+    camera.rotation.set(-pitch, -yaw, 0, 'YXZ')
+    return
+  }
   const dir = V(-sin(yaw) * cos(pitch), sin(pitch), cos(yaw) * cos(pitch))
   const target = focus.clone()
-  target.y += 1.58
+  if (localSeat) {
+    // Keep the whole row in frame even when sitting on an end cushion.
+    target.x = localSeat.center.x
+    target.z = localSeat.center.z
+    target.y += localSeat.pose === 'cushion' ? 1.5 : 1.18
+  } else target.y += 1.58
   const distance = cameraDistance()
   let clearance = distance
   for (let i = 0.24; i <= distance + 0.16; i += 0.16) {
@@ -1437,7 +1568,7 @@ function look(dt) {
   // Retract immediately in tight spaces, then ease back out once the path clears.
   boomLength = min(clearance, damp(boomLength, clearance, 7, dt))
   hero.root.visible = boomLength > 2.05
-  const lift = sea.active ? 2.74 : room >= 0 ? 0.38 : clamp(1.58 - pitch * 3, 0.6, 1.3)
+  const lift = localSeat ? 0 : sea.active ? 2.74 : room >= 0 ? 0.38 : clamp(1.58 - pitch * 3, 0.6, 1.3)
   target.y += clamp((boomLength - 2.4) * 0.258, 0, lift)
   camera.position.copy(target).addScaledVector(dir, boomLength)
   const level = room < 0 ? waterLevel(camera.position.x, camera.position.z) : -Infinity
@@ -1542,8 +1673,9 @@ function updateRemotes(dt) {
     remote.avatar.root.position.copy(remote.pos)
     remote.avatar.root.rotation.y = remote.rotY
     remote.avatar.shadow.position.set(remote.pos.x, remote.pos.y + 0.045, remote.pos.z)
-    remote.avatar.shadow.visible = !remote.swimming && remote.pos.y >= 0
-    remote.avatar.update(elapsed, dt, remote.speed, remote.air, remote.swimming, remote.emote)
+    remote.avatar.shadow.visible = !remote.seatId && !remote.swimming && remote.pos.y >= 0
+    const pose = seats.get(remote.seatId)?.pose ?? remote.emote
+    remote.avatar.update(elapsed, dt, remote.speed, remote.air, remote.swimming, pose)
   }
 }
 
@@ -1602,7 +1734,7 @@ function frame(now) {
   elapsed += dt
   move(dt)
   if (joinedOnline) {
-    network.sendMove(getLocalState())
+    if (!localSeat && !seatRequest) network.sendMove(getLocalState())
     if (sea.active && sea.role === 'driver' && sea.boatId >= 0 && sea.vessel) {
       network.sendBoatMove(sea.boatId, sea.vessel.position.x, sea.vessel.position.z, sea.vessel.rotation.y)
     }

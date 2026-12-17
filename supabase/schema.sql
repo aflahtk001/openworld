@@ -9,7 +9,7 @@ create table if not exists lanterns_profiles (
   name text not null,
   avatar jsonb not null default '{"coat":"indigo","scarf":"crimson","hat":"straw"}'::jsonb,
   found jsonb not null default '[]'::jsonb,
-  visited jsonb not null default '["Sakura Bay"]'::jsonb,
+  visited jsonb not null default '["King’s Landing"]'::jsonb,
   visits integer not null default 1,
   last_seen bigint not null default 0,
   updated_at timestamptz not null default now()

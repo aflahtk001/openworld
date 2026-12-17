@@ -18,6 +18,8 @@ import {
 } from './art.js'
 import { lantern, pine } from './scenery.js'
 import { collisionMap, doors } from './land.js'
+import { buildBenches } from './benches.js'
+import { roomFurniture } from './seating.js'
 import { guests } from './people.js'
 import { makeCave } from './cave.js'
 
@@ -125,7 +127,7 @@ function chair(b, x, z, s) {
   b.box(x + s * 0.7, 1.2, z, 0.37, 1.72, 1.91, velvet)
   b.ball(x, 1.12, z - 0.76, 1.6, 0.55, 0.42, velvet)
   b.ball(x, 1.12, z + 0.76, 1.6, 0.55, 0.42, velvet)
-  b.block(x, z, 1.86, 1.92, 2.2)
+  b.block(x, z, 1.86, 1.92, 1.37)
   b.shadow(x, 0, z, 3.45, 3.45)
 }
 function teaTable(b, x, z, low) {
@@ -210,15 +212,13 @@ function furnish(b, ticks, style, id) {
     for (const s of [-1, 1]) {
       if (style === 'library') bookcase(b, s * 4.68, -7.5)
       else teaTable(b, s * 3.86, -4.82, false)
-      chair(b, s * 4.11, -1.74, s)
       teaTable(b, s * 3.55, 1.74, false)
       if (style === 'library') bookcase(b, s * 4.68, 6.57)
     }
     return
   }
   bookcase(b, -side * 4.59, -7.42)
-  chair(b, -side * 3.63, -2.41, -side)
-  teaTable(b, -side * 3.35, 0.59, style === 'round')
+  if (style !== 'round') teaTable(b, -side * 3.35, 0.59, false)
   const x = side * 3.97
   b.box(x, 0.36, -4.17, 2.68, 0.72, 4.61, walnut, timber)
   b.box(x, 0.86, -4.17, 2.54, 0.41, 4.36, cream)
@@ -238,7 +238,6 @@ function furnish(b, ticks, style, id) {
     b.tube(x + dx * 1.34, 1.33, -6.47, 0.138, 0.138, 2.63, walnut)
     candle(b, x + dx * 1.34, 2.66, -6.47)
   }
-  chair(b, x, 1.13, side)
 }
 export const insideLight = { x: 0, z: -3.55 }
 
@@ -346,16 +345,12 @@ export function makeRoom(id) {
         shimmerLight.intensity = active ? 16 + 10 * pulse : 3 + 2 * pulse
       })
     } else {
-      for (const s of [-1, 1]) chair(b, s * 4.22, -1.63, s)
       teaTable(b, -3.45, 0.91, false)
       teaTable(b, 3.45, 0.91, false)
     }
   } else {
-    for (const s of [-1, 1]) {
-      if (tea) {
-        teaTable(b, s * 3.45, -3.45, true)
-        teaTable(b, s * 3.45, 2.45, true)
-      } else {
+    if (!tea) {
+      for (const s of [-1, 1]) {
         for (let i = 0; i < 7; i++) {
           const z = -6 + i * 1.8
           const h = 2.3 + sin(i * 3.41)
@@ -372,6 +367,9 @@ export function makeRoom(id) {
     b.ball(0, 3.6, -7.19, 1.87, 1.87, 0.28, 0xffebb1, unlit)
     b.glow(0, 3.6, -6.6, 6)
   }
+  for (const args of roomFurniture[id].chairs) chair(b, ...args)
+  for (const [x, z] of roomFurniture[id].lowTables) teaTable(b, x, z, true)
+  buildBenches(b, id)
   const warm = new T.PointLight(0xffb45c, 89, 15)
   warm.position.set(0.25, 4.82, 0.2)
   scene.add(warm, new T.HemisphereLight(0xffedda, 0xc27c88, 1.34))

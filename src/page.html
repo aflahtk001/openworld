@@ -26,7 +26,7 @@
               <path d="M25 25v7m14-7v7M22 35v7m20-7v7M20 45v6m24-6v6M17 51h30m-16 0v-5h3v5" />
             </svg>
             <div>
-              <h1 id="region">Sakura Bay</h1>
+              <h1 id="region">King’s Landing</h1>
               <div id="sub">
                 <svg viewBox="0 0 24 24"><path d="M20 15A9 9 0 0 1 9 4a9 9 0 1 0 11 11ZM17 3v6m-3-3h6" /></svg
                 ><span id="weather">Twilight</span>
@@ -54,6 +54,7 @@
                 </svg>
                 <span id="voiceLabel">Voice Off</span>
               </button>
+              <span id="voiceStatus" role="status" aria-live="polite" hidden></span>
               <button
                 id="pttToggle"
                 type="button"
@@ -76,6 +77,12 @@
             </button>
             <button id="bagButton" title="Firecracker bag (B)" aria-label="Firecracker bag" aria-haspopup="dialog">
               <svg viewBox="0 0 24 24"><path d="M5 8h14l2 13H3zM8 10V6a4 4 0 0 1 8 0v4M12 12v6m-3-3h6m-5-2 4 4m-4 0 4-4"/></svg>
+            </button>
+            <button id="viewButton" title="First-person view (C)" aria-label="Toggle first-person view" aria-pressed="false">
+              <svg viewBox="0 0 24 24">
+                <path d="M2 12s3.6-6.5 10-6.5S22 12 22 12s-3.6 6.5-10 6.5S2 12 2 12Z" />
+                <circle cx="12" cy="12" r="3" />
+              </svg>
             </button>
             <button id="mapButton" title="World map (M)" aria-label="World map">
               <svg viewBox="0 0 24 24">

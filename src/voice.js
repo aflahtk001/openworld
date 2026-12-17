@@ -53,8 +53,48 @@ export function createVoice({ sendSignal, onStateChange, onPeerState } = {}) {
     return ptt ? !pttHeld : muted
   }
 
+  // Summary of the peer links, for the on-screen status badge.
+  let lastFailure = -Infinity
+  function linkSummary() {
+    let connected = 0
+    let connecting = 0
+    let relayed = false
+    for (const peer of peers.values()) {
+      if (peer.state === 'connected') {
+        connected++
+        if (peer.relayed) relayed = true
+      } else if (peer.state !== 'failed' && peer.state !== 'closed') {
+        connecting++
+      }
+    }
+    const failed = !connected && performance.now() - lastFailure < 8000
+    return { connected, connecting, relayed, failed }
+  }
+
+  function detectRelay(peer) {
+    peer.pc
+      .getStats()
+      .then((report) => {
+        let pair = null
+        report.forEach((item) => {
+          if (item.type === 'transport' && item.selectedCandidatePairId) pair = report.get(item.selectedCandidatePairId)
+        })
+        if (!pair) report.forEach((item) => { if (item.type === 'candidate-pair' && item.nominated && item.state === 'succeeded') pair = item })
+        if (!pair) return
+        const local = report.get(pair.localCandidateId)
+        const remote = report.get(pair.remoteCandidateId)
+        const relayed = local?.candidateType === 'relay' || remote?.candidateType === 'relay'
+        if (relayed !== peer.relayed) {
+          peer.relayed = relayed
+          emitState()
+        }
+      })
+      .catch(() => {})
+  }
+
   function snapshotState() {
     return {
+      link: linkSummary(),
       enabled,
       muted: effectiveMuted(),
       speaking: enabled && !effectiveMuted() && speaking,
@@ -154,6 +194,7 @@ export function createVoice({ sendSignal, onStateChange, onPeerState } = {}) {
       peer.pc.close()
     } catch {}
     onPeerState?.(peerId, { connected: false })
+    emitState()
   }
 
   function attachRemoteStream(peer, stream) {
@@ -206,6 +247,8 @@ export function createVoice({ sendSignal, onStateChange, onPeerState } = {}) {
       gainNode: null,
       audioEl: null,
       sender: null,
+      state: 'new',
+      relayed: false,
     }
     peers.set(peerId, peer)
 
@@ -229,9 +272,13 @@ export function createVoice({ sendSignal, onStateChange, onPeerState } = {}) {
 
     pc.onconnectionstatechange = () => {
       const state = pc.connectionState
+      peer.state = state
       onPeerState?.(peerId, { connected: state === 'connected', state })
+      if (state === 'connected') detectRelay(peer)
       if (state === 'failed') {
         console.warn('[voice] connection to', peerId, 'failed; retrying')
+        lastFailure = performance.now()
+        setTimeout(emitState, 8100)
         closePeer(peerId)
         scheduleRetry()
       }

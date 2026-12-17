@@ -88,7 +88,7 @@
   color: #ecfffb;
   background: #10353af5;
 }
-.atlas .wilderness[data-place='Horror Cave'] {
+.atlas .wilderness[data-place='Harrenhal'] {
   color: #ffe6cf;
   background: #421b28;
   border-color: #ff9382;
@@ -98,37 +98,37 @@
 }
 .atlas:not(.valley)
   .pin:is(
-    [data-place='Briar Glen'],
-    [data-place='Sakura Bay'],
-    [data-place='Sunmirror Lake'],
-    [data-place='Snowbell Village'],
-    [data-place='Frostspire Keep']
+    [data-place='Duskendale'],
+    [data-place='King’s Landing'],
+    [data-place='Shipbreaker Bay'],
+    [data-place='Wintertown'],
+    [data-place='Winterfell']
   ) {
   transform: translate(5px, -50%);
 }
 .atlas:not(.valley)
   .pin:is(
-    [data-place='Mistveil Falls'],
-    [data-place='Willowbank'],
-    [data-place='Mount Arashi'],
-    [data-place='Jade Falls']
+    [data-place='Riverrun'],
+    [data-place='Oldtown'],
+    [data-place='Mountains of the Moon'],
+    [data-place='Highgarden']
   ) {
   transform: translate(calc(-100% - 5px), -50%);
 }
-.atlas:not(.valley) .pin[data-place='Hoshino Shrine'] {
+.atlas:not(.valley) .pin[data-place='Dragonstone'] {
   transform: translate(-75%, 5px);
 }
-.atlas:not(.valley) .pin[data-place='Stillwater Camp'] {
+.atlas:not(.valley) .pin[data-place='Hardhome'] {
   transform: translate(-90%, 5px);
 }
-.atlas:not(.valley) .pin[data-place='Arashi Summit'] {
+.atlas:not(.valley) .pin[data-place='The Eyrie'] {
   transform: translate(-50%, -50%);
 }
 @container (width < 500px) {
-  .atlas .wilderness[data-place='Horror Cave'] {
+  .atlas .wilderness[data-place='Harrenhal'] {
     transform: translate(-50%, -88%);
   }
-  .atlas .wilderness[data-place='Frostpine Lodge'] {
+  .atlas .wilderness[data-place='Last Hearth'] {
     transform: translate(-50%, -38%);
   }
   .atlas.valley .map-zoom {
@@ -151,13 +151,13 @@
     transform: translate(-50%, -50%);
     white-space: normal;
   }
-  .atlas .pin[data-place='Silver Plain'] {
+  .atlas .pin[data-place='Skagos'] {
     transform: translate(-70%, -50%);
   }
-  .atlas .pin[data-place='Larch Pass'] {
+  .atlas .pin[data-place='Bloody Gate'] {
     transform: translate(-78%, -65%);
   }
-  .atlas .pin[data-place='Aurora Pines'] {
+  .atlas .pin[data-place='The Frostfangs'] {
     transform: translate(-50%, -32%);
   }
 }
@@ -173,31 +173,31 @@
   padding: 3px 6px;
   font-size: clamp(10px, 1.5vh, 15px);
 }
-.pin[data-place='Sakura Bay'] {
+.pin[data-place='King’s Landing'] {
   transform: translate(8px, -50%);
 }
-.pin[data-place='Jade Falls'] {
+.pin[data-place='Highgarden'] {
   transform: translate(calc(-100% - 6px), -50%);
 }
-.pin[data-place='Hoshino Shrine'] {
+.pin[data-place='Dragonstone'] {
   transform: translate(-50%, 6px);
 }
-.pin[data-place='Arashi Summit'] {
+.pin[data-place='The Eyrie'] {
   transform: translate(-72%, -86%);
 }
-.pin[data-place='Willowbank'] {
+.pin[data-place='Oldtown'] {
   transform: translate(-50%, 5px);
 }
-.pin[data-place='Stillwater Camp'] {
+.pin[data-place='Hardhome'] {
   transform: translate(-50%, 6px);
 }
-.pin[data-place='Sunmirror Lake'] {
+.pin[data-place='Shipbreaker Bay'] {
   transform: translate(-40%, -106%);
 }
-.pin[data-place='Mount Arashi'] {
+.pin[data-place='Mountains of the Moon'] {
   transform: translate(-50%, -95%);
 }
-.pin[data-place='Amberfield'] {
+.pin[data-place='Rosby'] {
   transform: translate(-42%, 4px);
 }
 .chosen {
@@ -313,16 +313,16 @@
     font-size: 9px;
     padding: 2px 3px;
   }
-  .pin[data-place='Hoshino Shrine'] {
+  .pin[data-place='Dragonstone'] {
     transform: translate(-32%, 3px);
   }
-  .pin[data-place='Arashi Summit'] {
+  .pin[data-place='The Eyrie'] {
     transform: translate(-76%, -84%);
   }
-  .pin[data-place='Mount Arashi'] {
+  .pin[data-place='Mountains of the Moon'] {
     transform: translate(-34%, -83%);
   }
-  .pin[data-place='Snowbell Village'] {
+  .pin[data-place='Wintertown'] {
     transform: translate(-50%, 3px);
   }
   .dialog p,

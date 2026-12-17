@@ -74,6 +74,7 @@ export function createChat({
 
   const voiceToggle = $('voiceToggle')
   const voiceLabel = $('voiceLabel')
+  const voiceStatus = $('voiceStatus')
   const pttToggle = $('pttToggle')
 
   const chatDock = $('chatDock')
@@ -531,7 +532,38 @@ export function createChat({
     }
   }
 
-  function setVoiceUi({ enabled = false, muted = true, speaking = false, ptt = false, pttHeld = false, error = '' } = {}) {
+  function setVoiceStatus(enabled, link) {
+    if (!voiceStatus) return
+    const { connected = 0, connecting = 0, relayed = false, failed = false } = link || {}
+    let state = ''
+    let text = ''
+    let title = ''
+    if (connected) {
+      state = 'ok'
+      text = connected === 1 ? '1 linked' : connected + ' linked'
+      if (relayed) text += ' · relay'
+      title = 'Voice connected to ' + connected + (connected === 1 ? ' traveler' : ' travelers') + (relayed ? ' through a relay server' : ' directly')
+    } else if (failed) {
+      state = 'bad'
+      text = 'No link'
+      title = 'Voice could not connect. Network may block it, retrying.'
+    } else if (connecting) {
+      state = 'wait'
+      text = 'Connecting…'
+      title = 'Setting up voice connection'
+    } else if (enabled) {
+      state = 'idle'
+      text = 'No one yet'
+      title = 'Voice is on. No one else is using voice right now.'
+    }
+    voiceStatus.hidden = !text
+    voiceStatus.dataset.state = state
+    voiceStatus.textContent = text
+    voiceStatus.title = title
+  }
+
+  function setVoiceUi({ enabled = false, muted = true, speaking = false, ptt = false, pttHeld = false, error = '', link = null } = {}) {
+    setVoiceStatus(enabled, link)
     if (voiceToggle) {
       let state = 'off'
       let label = 'Voice Off'
