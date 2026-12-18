@@ -3,6 +3,7 @@ import { traveler } from './traveler.js'
 import {
   BOOT_COLORS,
   CLOTH_COLORS,
+  EYE_COLORS,
   HAIR_COLORS,
   HAT_COLORS,
   SCARF_COLORS,
@@ -40,10 +41,12 @@ export function saveAvatar(avatar) {
 const SECTIONS = [
   {
     id: 'body',
-    label: 'Body',
+    label: 'Face & body',
     rows: [
       { key: 'body', label: 'Build', options: [['male', 'Male'], ['female', 'Female']] },
-      { key: 'skin', label: 'Skin', named: SKIN_TONES },
+      { key: 'face', label: 'Face shape', options: [['natural', 'Natural'], ['angular', 'Angular'], ['soft', 'Soft']] },
+      { key: 'skin', label: 'Skin tone', named: SKIN_TONES },
+      { key: 'eyes', label: 'Eye color', named: EYE_COLORS },
     ],
   },
   {
@@ -60,7 +63,7 @@ const SECTIONS = [
     label: 'Headwear',
     rows: [
       { key: 'hat', label: 'Style', options: [['none', 'None'], ['straw', 'Straw'], ['felt', 'Felt'], ['hood', 'Hood'], ['circlet', 'Circlet']] },
-      { key: 'hatColor', label: 'Color', colors: HAT_COLORS },
+      { key: 'hatColor', label: 'Color', colors: HAT_COLORS, requires: 'hat' },
     ],
   },
   {
@@ -80,10 +83,10 @@ const SECTIONS = [
     label: 'Cloak',
     rows: [
       { key: 'cloak', label: 'Cloak', options: [['none', 'None'], ['short', 'Short'], ['long', 'Long']] },
-      { key: 'cloakColor', label: 'Cloak color', colors: CLOTH_COLORS },
-      { key: 'emblem', label: 'Emblem', options: [['none', 'None'], ['star', 'Star'], ['sun', 'Sun'], ['crown', 'Crown'], ['tree', 'Tree']] },
+      { key: 'cloakColor', label: 'Cloak color', colors: CLOTH_COLORS, requires: 'cloak' },
+      { key: 'emblem', label: 'Emblem', requires: 'cloak', options: [['none', 'None'], ['star', 'Star'], ['sun', 'Sun'], ['crown', 'Crown'], ['tree', 'Tree']] },
       { key: 'scarf', label: 'Scarf', options: [['none', 'None'], ['scarf', 'Scarf']] },
-      { key: 'scarfColor', label: 'Scarf color', colors: SCARF_COLORS },
+      { key: 'scarfColor', label: 'Scarf color', colors: SCARF_COLORS, requires: 'scarf' },
     ],
   },
 ]
@@ -122,7 +125,11 @@ function createWardrobe() {
 
   const canvas = el('canvas', { class: 'wardrobe-canvas', 'aria-label': 'Character preview. Drag to turn.' })
   const motionBar = el('div', { class: 'wardrobe-motions', role: 'group', 'aria-label': 'Preview motion' })
-  const stage = el('div', { class: 'wardrobe-stage' }, canvas, motionBar)
+  const views = el('div', { class: 'wardrobe-views', role: 'group', 'aria-label': 'Camera view' })
+  for (const [id, label] of [['face', 'Face'], ['full', 'Full body'], ['back', 'Back']]) {
+    views.append(el('button', { type: 'button', class: 'wardrobe-chip', dataset: { view: id }, textContent: label }))
+  }
+  const stage = el('div', { class: 'wardrobe-stage' }, views, el('div', { class: 'wardrobe-frame' }, canvas), motionBar)
   const tabs = el('div', { class: 'wardrobe-tabs', role: 'tablist', 'aria-label': 'Outfit sections' })
   const rows = el('div', { class: 'wardrobe-rows' })
   const randomBtn = el('button', { type: 'button', class: 'wardrobe-tool', textContent: 'Randomize' })
@@ -137,7 +144,7 @@ function createWardrobe() {
     const btn = e.target.closest('[data-motion]')
     if (!btn) return
     motion = btn.dataset.motion
-    motionTime = 0
+    if (motion !== 'idle' && view === 'face') setView('full')
     syncMotion()
   })
   function syncMotion() {
@@ -151,7 +158,21 @@ function createWardrobe() {
     const btn = e.target.closest('[data-tab]')
     if (!btn) return
     tab = btn.dataset.tab
+    if (tab !== 'outfit' && tab !== 'cloak') {
+      motion = 'idle'
+      syncMotion()
+    }
+    setView(tab === 'cloak' ? 'back' : tab === 'outfit' ? 'full' : 'face')
     renderRows()
+  })
+  tabs.addEventListener('keydown', e => {
+    const i = SECTIONS.findIndex(section => section.id === tab)
+    const count = SECTIONS.length
+    const index = { ArrowLeft: (i + count - 1) % count, ArrowRight: (i + 1) % count, Home: 0, End: count - 1 }[e.key]
+    if (index === undefined) return
+    e.preventDefault()
+    tabs.children[index].click()
+    tabs.children[index].focus()
   })
 
   function swatch(key, hex, label) {
@@ -174,7 +195,8 @@ function createWardrobe() {
     rows.replaceChildren()
     for (const row of section.rows) {
       if (row.only && value.body !== row.only) continue
-      const group = el('div', { class: 'wardrobe-choices', role: 'radiogroup', 'aria-label': row.label })
+      if (row.requires && value[row.requires] === 'none') continue
+      const group = el('div', { class: 'wardrobe-choices', role: 'group', 'aria-label': row.label })
       if (row.options) {
         for (const [v, text] of row.options) {
           group.append(el('button', { type: 'button', class: 'wardrobe-chip', dataset: { key: row.key, value: v }, textContent: text }))
@@ -204,11 +226,19 @@ function createWardrobe() {
     }
   }
   function change(patch) {
+    if (Object.keys(patch).length === 1 && patch.body && patch.body !== value.body) {
+      const previous = defaultAvatar(value.body), next = defaultAvatar(patch.body)
+      for (const key of ['hair', 'lower']) {
+        if (value[key] === previous[key]) patch[key] = next[key]
+      }
+    }
     const next = sanitizeAvatar({ ...value, ...patch })
-    if (patch.body === 'female') next.beard = 'none'
     if (JSON.stringify(next) === JSON.stringify(value)) return
+    const rebuildRows = ['body', 'cloak', 'scarf', 'hat'].some(k => next[k] !== value[k])
     value = next
-    renderRows()
+    // Preserve the native color picker and keyboard focus during live changes.
+    if (rebuildRows) renderRows()
+    else syncRows()
     rebuild()
     for (const fn of listeners) fn(value)
   }
@@ -231,9 +261,20 @@ function createWardrobe() {
   let frame = 0
   let last = 0
   let clock = 0
-  let motionTime = 0
-  let yaw = Math.PI - 0.45
+  let view = 'face'
+  let yaw = Math.PI
   let drag = null
+  const focus = new T.Vector3()
+  function setView(id) {
+    view = id
+    yaw = id === 'back' ? 0 : Math.PI
+    for (const b of views.children) b.setAttribute('aria-pressed', String(b.dataset.view === view))
+  }
+  views.addEventListener('click', e => {
+    const btn = e.target.closest('[data-view]')
+    if (btn) setView(btn.dataset.view)
+  })
+  setView(view)
 
   function setup() {
     if (renderer) return true
@@ -242,16 +283,18 @@ function createWardrobe() {
     } catch {
       return false
     }
-    renderer.setPixelRatio(Math.min(devicePixelRatio, 2))
+    renderer.setPixelRatio(Math.min(Math.max(devicePixelRatio, 1.5), 2))
     scene = new T.Scene()
     camera = new T.PerspectiveCamera(28, 1, 0.1, 50)
     camera.position.set(0, 1.12, 4.6)
     camera.lookAt(0, 0.92, 0)
-    const sun = new T.DirectionalLight(0xffdcc3, 2.1)
-    sun.position.set(2.5, 4, 3)
-    const fill = new T.DirectionalLight(0xffb3af, 0.6)
-    fill.position.set(-3, 2, -2)
-    scene.add(sun, fill, new T.HemisphereLight(0xd6dcff, 0x9178b9, 1.5))
+    const sun = new T.DirectionalLight(0xfff0db, 2.05)
+    sun.position.set(-2.5, 3, 4)
+    const fill = new T.DirectionalLight(0xd3e4ff, 0.82)
+    fill.position.set(3, 1, 3)
+    const rim = new T.DirectionalLight(0xffdbad, 2.6)
+    rim.position.set(2, 3, -3)
+    scene.add(sun, fill, rim, new T.HemisphereLight(0xfff5ff, 0xd4bdb5, 1.04))
     const floor = new T.Mesh(
       new T.CircleGeometry(0.85, 40),
       new T.MeshBasicMaterial({ color: 0x0b1130, transparent: true, opacity: 0.55 }),
@@ -263,7 +306,7 @@ function createWardrobe() {
   function rebuild() {
     if (!scene) return
     figure?.dispose()
-    figure = traveler({ avatar: value })
+    figure = traveler({ avatar: value, preview: true })
     figure.root.rotation.y = yaw
     figure.shadow.position.y = 0.005
     scene.add(figure.root, figure.shadow)
@@ -285,12 +328,22 @@ function createWardrobe() {
     const dt = Math.min(0.05, last ? (now - last) / 1000 : 0)
     last = now
     clock += dt
-    motionTime += dt
     resize()
     if (figure) {
       figure.root.rotation.y = yaw
       const emote = motion === 'wave' || motion === 'dance' ? motion : null
       figure.update(clock, dt, motion === 'walk' ? 2.2 : 0, false, false, emote)
+      const portrait = view === 'face'
+      const hat = value.hat === 'felt' || value.hat === 'straw'
+      if (portrait) {
+        figure.head.getWorldPosition(focus)
+        focus.y += hat ? 0.115 : 0.078
+      } else focus.set(0, 0.93, 0)
+      const height = portrait ? (hat ? 0.54 : 0.395) : 2.12
+      const width = portrait ? (hat ? 0.63 : 0.33) : 1.09
+      const distance = Math.max(height, width / camera.aspect) / (2 * Math.tan(camera.fov * Math.PI / 360))
+      camera.position.set(0, focus.y + (portrait ? 0.048 : 0.18), distance)
+      camera.lookAt(focus)
     }
     renderer.render(scene, camera)
   }
@@ -307,6 +360,11 @@ function createWardrobe() {
 
   function start() {
     if (running || !setup()) return
+    tab = 'body'
+    motion = 'idle'
+    setView('face')
+    renderRows()
+    syncMotion()
     if (!figure) rebuild()
     running = true
     last = 0

@@ -11,7 +11,7 @@ export async function bundle() {
     format: 'esm',
     write: false,
     minify: true,
-    loader: { '.webp': 'dataurl', '.woff2': 'dataurl', '.mp3': 'binary' },
+    loader: { '.webp': 'dataurl', '.woff2': 'dataurl', '.mp3': 'binary', '.bin': 'binary' },
     outfile: 'game.js',
   })
   const html = await readFile('src/page.html', 'utf8')

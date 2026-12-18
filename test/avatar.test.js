@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { DEFAULT_AVATAR, avatarKey, avatarFromTint, defaultAvatar, randomAvatar, sanitizeAvatar } from '../src/avatar.js'
+import { BODIES, DEFAULT_AVATAR, EYE_COLORS, FACE_SHAPES, avatarKey, avatarFromTint, defaultAvatar, randomAvatar, sanitizeAvatar } from '../src/avatar.js'
 
 test('missing or broken avatars fall back to the default outfit', () => {
   for (const raw of [null, undefined, 'x', 5, [], {}]) assert.deepEqual(sanitizeAvatar(raw), { ...DEFAULT_AVATAR })
@@ -10,6 +10,9 @@ test('every field is checked and unknown values are replaced', () => {
   const a = sanitizeAvatar({
     v: 2,
     body: 'female',
+    face: 'toString',
+    eyes: '__proto__',
+    beard: 'full',
     skin: 'toString',
     hair: 'mohawk',
     hairColor: 'red',
@@ -20,6 +23,9 @@ test('every field is checked and unknown values are replaced', () => {
     extra: 'dropped',
   })
   assert.equal(a.body, 'female')
+  assert.equal(a.face, 'natural')
+  assert.equal(a.eyes, 'brown')
+  assert.equal(a.beard, 'none')
   assert.equal(a.skin, defaultAvatar('female').skin)
   assert.equal(a.hair, 'long')
   assert.equal(a.hairColor, defaultAvatar('female').hairColor)
@@ -28,6 +34,28 @@ test('every field is checked and unknown values are replaced', () => {
   assert.equal(a.cloak, 'long')
   assert.equal(a.emblem, 'star')
   assert.equal('extra' in a, false)
+})
+
+test('older saves get face defaults without losing their wardrobe', () => {
+  for (const body of BODIES) {
+    const legacy = { v: 2, body, hair: 'braid', hat: 'straw', topColor: '#408034', scarf: 'none' }
+    assert.deepEqual(sanitizeAvatar(legacy), { ...defaultAvatar(body), ...legacy, eyes: 'brown', face: 'natural' })
+  }
+})
+
+test('all face shapes and eye colors survive multiplayer serialization with distinct avatar keys', () => {
+  const keys = new Set()
+  for (const body of BODIES) {
+    for (const face of FACE_SHAPES) {
+      for (const eyes of Object.keys(EYE_COLORS)) {
+        const look = { ...defaultAvatar(body), face, eyes, hair: 'bun', hairColor: '#332244' }
+        const received = sanitizeAvatar(JSON.parse(JSON.stringify(look)))
+        assert.deepEqual(received, look)
+        keys.add(avatarKey(received))
+      }
+    }
+  }
+  assert.equal(keys.size, BODIES.length * FACE_SHAPES.length * Object.keys(EYE_COLORS).length)
 })
 
 test('outfits saved by the first version keep their colors', () => {

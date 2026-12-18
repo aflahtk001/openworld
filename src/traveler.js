@@ -1,10 +1,9 @@
+import { addPortrait } from './portrait.js'
 import * as T from 'three'
 import { paint, rand, soft, halo, ribbed } from './art.js'
 import { SKIN_TONES, avatarFromTint, sanitizeAvatar } from './avatar.js'
 
-// A traveler is a small jointed figure built from simple shapes. Every joint
-// is a pivot so the body can be posed like a person: hips, knees, ankles,
-// shoulders, elbows, wrists, spine, neck and head. The figure faces -Z.
+// Jointed traveler with a fitted portrait. The figure faces -Z.
 
 const { sin, cos, abs, min, max, exp, atan2, PI: pi } = Math
 const clamp = (v, a, b) => (v < a ? a : v > b ? b : v)
@@ -17,11 +16,24 @@ const angleDiff = (a, b) => atan2(sin(a - b), cos(a - b))
 
 const SPHERE = new T.SphereGeometry(1, 20, 14)
 const BEAD = new T.SphereGeometry(1, 10, 8)
+const weave = paint(128, 128, (ctx, w, h) => {
+  ctx.fillStyle = '#fafafa'
+  ctx.fillRect(0, 0, w, h)
+  ctx.fillStyle = '#34251c26'
+  for (let y = 0; y < h; y += 2) {
+    for (let x = y % 4; x < w; x += 4) ctx.fillRect(x, y, 2, 1)
+  }
+  for (let i = -w; i < w; i += 16) {
+    ctx.fillStyle = '#352a2417'
+    for (let j = 0; j < h; j++) ctx.fillRect(i + j, j, 2, 1)
+  }
+})
+weave.repeat.set(4, 2)
 const strawMap = paint(512, 128, (c, w, h) => {
-  c.fillStyle = '#bb743d'
+  c.fillStyle = '#b7b7b7'
   c.fillRect(0, 0, w, h)
   for (let j = 0; j < 256; j++) {
-    c.fillStyle = rand() < 0.5 ? '#ffe8a36b' : '#49183777'
+    c.fillStyle = rand() < 0.5 ? '#ffffff6b' : '#26262677'
     c.fillRect(j * 2, 0, rand(0.5, 2), h)
   }
   for (let j = 0; j < 20; j++) {
@@ -215,7 +227,7 @@ export function traveler(options = {}) {
 
   const cache = new Map()
   function mat(hex, extra = {}) {
-    const key = hex + JSON.stringify(extra)
+    const key = hex + JSON.stringify({ ...extra, map: extra.map?.uuid })
     if (!cache.has(key)) {
       cache.set(key, track(new T.MeshStandardMaterial({ color: hex, roughness: 0.85, metalness: 0, ...extra }), materials))
     }
@@ -223,13 +235,12 @@ export function traveler(options = {}) {
   }
   const skinHex = SKIN_TONES[look.skin]
   const skin = mat(skinHex, { roughness: 0.7 })
-  const hairMat = mat(look.hairColor, { roughness: 0.6, side: T.DoubleSide })
-  const top = mat(look.topColor)
-  const lowerMat = mat(look.lowerColor)
+  const top = mat(look.topColor, { map: weave })
+  const lowerMat = mat(look.lowerColor, { map: weave })
   const boots = mat(look.boots, { roughness: 0.55 })
   const trim = mat(look.trim, { roughness: 0.4, metalness: 0.25 })
   const leather = mat('#4a2a20', { roughness: 0.6 })
-  const cloth = (hex) => mat(hex, { side: T.DoubleSide })
+  const cloth = (hex) => mat(hex, { side: T.DoubleSide, map: weave })
 
   function mesh(parent, geometry, material, x = 0, y = 0, z = 0) {
     const m = new T.Mesh(geometry, material)
@@ -300,25 +311,47 @@ export function traveler(options = {}) {
     ball(ankle, 0, -0.058, -0.04, 0.05, 0.012, 0.125, mat('#1d1519'))
     hip.userData.side = s
   }
-  lathe(pelvis, female ? FRAMES.female.pelvis : F.pelvis, lowerMat, 1.08, 0.8)
+  lathe(pelvis, F.pelvis, lowerMat, 1.08, 0.8)
 
   // Torso and the details on it
-  lathe(spine, F.torso, top, F.chestX, F.chestZ)
-  if (female) {
-    for (const s of [-1, 1]) ball(spine, s * 0.06, 0.25, -0.085, 0.07, 0.066, 0.058, top)
+  // Shape a continuous fitted garment from waist to shoulders.
+  const outline = new T.SplineCurve(F.torso.map(([r, y]) => new T.Vector2(r, y)))
+  const bodice = lathe(spine, outline.getPoints(42).map(p => [p.x, p.y]), top, F.chestX, F.chestZ)
+  const fabric = bodice.geometry.attributes.position
+  const relief = y => (female ? 0.029 : 0.008) * exp(-(((y - 0.256) / 0.085) ** 2))
+  for (let i = 0; i < fabric.count; i++) {
+    const x = fabric.getX(i), y = fabric.getY(i), z = fabric.getZ(i)
+    const front = T.MathUtils.smoothstep(-z, 0, 0.135)
+    const shoulder = exp(-(((y - 0.39) / 0.045) ** 2))
+    fabric.setX(i, x * (1 + 0.095 * shoulder))
+    fabric.setZ(i, z - front * relief(y) / F.chestZ)
   }
-  const belt = mesh(spine, track(new T.CylinderGeometry(0.132, 0.134, 0.05, 22), geometries), leather, 0, -0.035, 0)
-  belt.scale.set(F.chestX * (female ? 0.94 : 1), 1, F.chestZ * 1.05)
-  ball(spine, 0, -0.035, -0.1, 0.026, 0.02, 0.008, trim)
+  bodice.geometry.computeVertexNormals()
+  const belt = mesh(spine, track(new T.CylinderGeometry(0.154, 0.168, 0.05, 22), geometries), leather, 0, -0.035, 0)
+  belt.scale.set(1.15, 1, 0.88)
+  ball(spine, 0, -0.035, -0.142, 0.026, 0.02, 0.008, trim)
   const buttonCount = look.top === 'doublet' ? 5 : 3
   for (let i = 0; i < buttonCount; i++) {
     const y = 0.06 + i * (look.top === 'doublet' ? 0.065 : 0.1)
-    const z = -(female && y > 0.18 && y < 0.32 ? 0.142 : 0.128) * (y > 0.33 ? 0.9 : 1)
+    const section = F.torso.findIndex(([, height]) => height >= y)
+    const [r, h] = F.torso[section]
+    const [prevR, prevH] = F.torso[section - 1]
+    const z = -(prevR + (r - prevR) * (y - prevH) / (h - prevH)) * F.chestZ - relief(y) - 0.004
     ball(spine, 0, y, z, 0.011, 0.011, 0.007, trim, BEAD)
   }
-  const collar = mesh(chest, track(new T.TorusGeometry(F.neck * 1.25, 0.016, 8, 22), geometries), trim, 0, 0.175, 0)
-  collar.rotation.x = pi / 2
-  limb(neck, 0.13, F.neck, F.neck * 1.12, skin, 0.1)
+  const n = F.neck
+  lathe(chest, [[n * 1.64, 0.17], [n * 1.28, 0.206], [n, 0.206]], top, 1.1, 1)
+  lathe(chest, [[n * 1.38, 0.2], [n * 1.31, 0.207], [n, 0.207]], trim, 1.1, 1)
+  // Taper the neck under the jaw and shade it where the chin blocks light.
+  const neckMesh = lathe(neck, [[n * 1.25, -0.02], [n, 0.044], [n, 0.071], [n * 0.96, 0.103]],
+    mat(skinHex, { vertexColors: true, roughness: 0.7 }), 1, 1)
+  const points = neckMesh.geometry.attributes.position
+  const tones = new T.BufferAttribute(new Float32Array(points.count * 3), 3)
+  for (let i = 0; i < points.count; i++) {
+    const shade = 0.92 - 0.43 * T.MathUtils.smoothstep(points.getY(i), 0.032, 0.093) * T.MathUtils.smoothstep(-points.getZ(i), -n, n)
+    tones.setXYZ(i, shade, shade, shade)
+  }
+  neckMesh.geometry.setAttribute('color', tones)
 
   // Tunic or doublet hem, and a gown below it
   const hems = []
@@ -328,17 +361,19 @@ export function traveler(options = {}) {
     }))
   }
   hems.push(skirt(pelvis, cloth(look.topColor), look.top === 'tunic'
-    ? { yTop: 0.07, length: 0.36, rTop: 0.14, rBot: 0.205, sx: 1.12, sz: 0.84, follow: 0.85, flare: 0.12 }
-    : { yTop: 0.07, length: 0.15, rTop: 0.14, rBot: 0.165, sx: 1.12, sz: 0.84, follow: 0.85, flare: 0.08 }))
+    ? { yTop: 0.054, length: 0.36, rTop: 0.154, rBot: 0.235, sx: 1.12, sz: 0.88, follow: 0.85, flare: 0.12 }
+    : { yTop: 0.054, length: 0.15, rTop: 0.154, rBot: 0.187, sx: 1.12, sz: 0.88, follow: 0.85, flare: 0.08 }))
 
   for (const hem of hems) geometries.push(hem.geometry)
 
   // Arms
   for (const { shoulder, elbow, wrist } of Object.values(sides)) {
-    ball(shoulder, 0, -0.02, 0, F.upperArm[0] * 1.25, F.upperArm[0] * 1.15, F.upperArm[0] * 1.2, top)
-    limb(shoulder, 0.3, F.upperArm[0], F.upperArm[1], top)
+    const [a, b] = F.upperArm
+    lathe(shoulder, [[b, -0.3], [b * 1.1, -0.235], [a * 1.06, -0.15],
+      [a * 1.22, -0.065], [a * 1.22, -0.03], [a * 1.06, 0.003], [a * 0.72, 0.022],
+      [0.001, 0.03]], top, 1, 1.22)
     ball(elbow, 0, 0, 0, F.upperArm[1], F.upperArm[1], F.upperArm[1], top)
-    limb(elbow, 0.23, F.forearm[0], F.forearm[1], top)
+    limb(elbow, 0.257, F.forearm[0], F.forearm[1], top)
     const cuff = mesh(elbow, track(new T.CylinderGeometry(F.forearm[1] * 1.3, F.forearm[1] * 1.35, 0.04, 14), geometries), trim, 0, -0.215, 0)
     cuff.userData.cuff = true
     ball(wrist, 0, -0.045, -0.004, F.hand * 0.75, F.hand * 1.25, F.hand * 0.45, skin)
@@ -347,89 +382,25 @@ export function traveler(options = {}) {
     thumb.rotation.x = 0.5
   }
 
-  // Head and face
   const [hx, hy, hz] = F.head
   const hc = 0.105
-  ball(head, 0, hc, 0, hx, hy, hz, skin)
-  ball(head, 0, hc - 0.058, -0.022, hx * (female ? 0.74 : 0.84), 0.064, hz * (female ? 0.76 : 0.82), skin)
-  for (const s of [-1, 1]) ball(head, s * hx * 0.97, hc - 0.005, 0.004, 0.017, 0.028, 0.012, skin)
-  ball(head, 0, hc - 0.008, -hz * 0.99, 0.013, 0.021, 0.017, mat(skinHex, { roughness: 0.6 }))
-  const jawZ = hz * (female ? 0.76 : 0.82)
-  ball(head, 0, hc - 0.05, -0.021 - jawZ, female ? 0.02 : 0.022, 0.006, 0.006, mat(female ? '#a8545a' : '#8a4c46'))
-  const eyes = []
-  const eyeWhite = mat('#f4f1ea', { roughness: 0.3 })
-  const iris = mat('#2b1d17', { roughness: 0.2 })
-  for (const s of [-1, 1]) {
-    const eye = pivot(head, s * 0.035, hc + 0.017, -hz * 0.86)
-    ball(eye, 0, 0, 0, 0.016, 0.0125, 0.009, eyeWhite)
-    ball(eye, 0, 0, -0.008, 0.0085, 0.0085, 0.004, iris)
-    eyes.push(eye)
-    const brow = ball(head, s * 0.037, hc + 0.042, -hz * 0.9, 0.021, female ? 0.0035 : 0.005, 0.006, hairMat)
-    brow.rotation.z = -s * (female ? 0.16 : 0.08)
-    if (female) {
-      const lash = ball(eye, s * 0.006, 0.009, -0.004, 0.016, 0.0025, 0.004, mat('#1a1214'))
-      lash.rotation.z = -s * 0.2
-    }
-  }
-
-  // Hair
   const hood = look.hat === 'hood'
-  const hairScale = look.hair === 'shaved' ? 1.02 : 1.07
-  const hairCapMat = look.hair === 'shaved'
-    ? mat('#' + new T.Color(look.hairColor).lerp(new T.Color(skinHex), 0.45).getHexString(), { roughness: 0.8 })
-    : hairMat
-  let braid = null
-  if (!hood || look.hair === 'long') {
-    const cap = [hx * hairScale, hy * hairScale, hz * hairScale]
-    partSphere(head, hairCapMat, cap, [0, hc + 0.006, 0.006], 0, pi * 2, 0, look.hair === 'shaved' ? pi * 0.3 : pi * 0.36)
-    const nape = { short: 0.68, shaved: 0.64, long: 0.86, braid: 0.74, bun: 0.72 }[look.hair]
-    partSphere(head, hairCapMat, cap, [0, hc + 0.006, 0.01], -0.08, pi + 0.16, 0, pi * nape)
-  }
-  if (look.hair === 'long') {
-    const drape = track(new T.CapsuleGeometry(0.07, female ? 0.24 : 0.14, 4, 12), geometries)
-    const back = mesh(head, drape, hairMat, 0, hc - (female ? 0.17 : 0.12), hz * 0.72)
-    back.scale.set(1.35, 1, 0.45)
-    for (const s of [-1, 1]) {
-      const lock = mesh(head, track(new T.CapsuleGeometry(0.022, female ? 0.17 : 0.1, 3, 8), geometries), hairMat, s * hx * 0.86, hc - 0.08, -0.02)
-      lock.rotation.z = s * 0.08
-    }
-  } else if (look.hair === 'braid') {
-    braid = pivot(head, 0, hc - 0.07, hz * 0.95)
-    let link = braid
-    for (let i = 0; i < 6; i++) {
-      ball(link, 0, -0.022, 0, 0.026 - i * 0.002, 0.03, 0.024 - i * 0.002, hairMat)
-      link = pivot(link, 0, -0.044, 0)
-    }
-    ball(link, 0, 0.005, 0, 0.014, 0.012, 0.014, trim)
-  } else if (look.hair === 'bun' && !hood) {
-    ball(head, 0, hc + 0.09, hz * 0.8, 0.058, 0.052, 0.055, hairMat)
-  }
-  if (look.beard !== 'none') {
-    const full = look.beard === 'full'
-    const beardMat = full ? hairMat : mat(look.hairColor, { transparent: true, opacity: 0.42, roughness: 0.9 })
-    const s = full ? 1.1 : 1.025
-    partSphere(head, beardMat, [hx * s, hy * s, hz * s], [0, hc, 0], pi * 0.92, pi * 1.16, pi * 0.56, pi * 0.3)
-    ball(head, 0, hc - 0.07, -0.055, hx * 0.68 * s, 0.07 * s, hz * 0.6 * s, beardMat)
-    if (full) {
-      ball(head, 0, hc - 0.115, -0.06, 0.05, 0.05, 0.045, beardMat)
-      const stache = ball(head, 0, hc - 0.037, -hz * 0.93, 0.032, 0.009, 0.01, beardMat)
-      stache.rotation.x = 0.2
-    }
-  }
+  const blinkEyes = addPortrait(head, look, materials)
 
   // Headwear
   if (look.hat === 'straw') {
-    const tint = look.hatColor === '#bb743d' ? 0xffffff : new T.Color(look.hatColor).lerp(new T.Color(0xffffff), 0.35)
+    const tint = new T.Color(look.hatColor).multiplyScalar(2.1)
     const straw = track(new T.MeshStandardMaterial({ map: strawMap, color: tint, roughness: 0.9 }), materials)
     const hat = pivot(head, 0, hc + 0.1, 0.008)
     hat.rotation.x = -0.08
+    hat.scale.set(0.8, 0.86, 0.8)
     mesh(hat, track(new T.CylinderGeometry(0.06, 0.36, 0.17, 40), geometries), straw, 0, 0.065, 0)
     mesh(hat, track(new T.CylinderGeometry(0.36, 0.364, 0.018, 40), geometries), mat('#4c2330'), 0, -0.02, 0)
     mesh(hat, track(new T.CylinderGeometry(0.12, 0.13, 0.024, 30), geometries), mat(look.scarfColor), 0, 0.12, 0)
     ball(hat, 0, 0.158, 0, 0.032, 0.024, 0.032, trim)
   } else if (look.hat === 'felt') {
     const felt = mat(look.hatColor, { roughness: 0.75 })
-    const hat = pivot(head, 0, hc + 0.095, 0.005)
+    const hat = pivot(head, 0, hc + 0.077, 0.005)
     hat.rotation.set(-0.06, 0, 0.05)
     mesh(hat, track(new T.CylinderGeometry(0.098, 0.112, 0.13, 30), geometries), felt, 0, 0.07, 0)
     ball(hat, 0, 0.135, 0, 0.098, 0.028, 0.098, felt)
@@ -437,25 +408,42 @@ export function traveler(options = {}) {
     mesh(hat, track(new T.CylinderGeometry(0.114, 0.115, 0.032, 30), geometries), trim, 0, 0.03, 0)
   } else if (hood) {
     const fabric = cloth(look.hatColor)
-    partSphere(head, fabric, [hx * 1.28, hy * 1.2, hz * 1.3], [0, hc + 0.012, 0.012], pi * 1.72, pi * 1.56, 0, pi * 0.8)
-    const mantle = mesh(chest, track(new T.CylinderGeometry(0.1, 0.27, 0.17, 24, 1, true), geometries), fabric, 0, 0.12, 0.01)
-    mantle.scale.z = 0.82
-    ball(chest, 0, 0.19, -0.115, 0.022, 0.022, 0.012, trim)
+    const hoodTop = partSphere(head, fabric, [hx * 1.23, hy * 1.18, hz * 1.29], [0, hc + 0.012, 0.012], pi * 1.72, pi * 1.56, 0, pi * 0.8)
+    // Drape the open hood over the collar when the head turns.
+    const edge = hoodTop.geometry.attributes.position
+    for (let i = 0; i < edge.count; i++) {
+      const drop = Math.max(0, -edge.getY(i) - 0.22)
+      edge.setXYZ(i, edge.getX(i) * (1 + drop * 0.85), edge.getY(i) - drop, edge.getZ(i) * (1 + drop * 0.7))
+    }
+    hoodTop.geometry.computeVertexNormals()
+    const mantle = lathe(chest, [[0.245, 0.096], [0.217, 0.14], [0.165, 0.18], [0.128, 0.207], [0.114, 0.227], [0.065, 0.23]], fabric, 1, 0.73)
+    if (look.scarf === 'scarf') {
+      mantle.position.y = -0.023
+      mantle.scale.z = 0.67
+    }
+    ball(chest, 0, 0.163 + mantle.position.y, -0.136, 0.019, 0.019, 0.012, trim)
   } else if (look.hat === 'circlet') {
-    const band = mesh(head, track(new T.TorusGeometry(1, 0.06, 8, 40), geometries), trim, 0, hc + 0.045, 0.004)
-    band.scale.set(hx * 1.04, hz * 1.04, 0.16)
-    band.rotation.x = pi / 2 - 0.1
-    ball(head, 0, hc + 0.06, -hz * 1.03, 0.012, 0.016, 0.008, mat(look.scarfColor, { roughness: 0.2, metalness: 0.3 }))
+    const band = mesh(head, track(new T.TorusGeometry(1, 0.06, 8, 40), geometries), mat(look.hatColor, { metalness: 0.35, roughness: 0.38 }), 0, hc + 0.045, 0.004)
+    band.scale.set(hx * 0.9, hz * 1.03, 0.16)
+    band.rotation.x = pi / 2 + 0.04
+    ball(head, 0, hc + 0.05, -hz * 1.035, 0.012, 0.016, 0.008, trim)
   }
 
   // Scarf wrapped at the neck, with two tails behind
   const tails = []
   if (look.scarf === 'scarf') {
-    const scarfMat = mat(look.scarfColor)
-    for (let j = 0; j < 3; j++) {
-      const wrap = ball(chest, 0, 0.17 + j * 0.03, 0.004, F.neck * (2.25 - j * 0.15), 0.035, F.neck * 2.05, scarfMat)
-      wrap.rotation.z = (j - 1) * 0.12
+    const wrap = lathe(chest, [[0.083, 0.137], [0.118, 0.145], [0.121, 0.151],
+      [0.114, 0.162], [0.106, 0.166], [0.113, 0.17], [0.109, 0.185], [0.099, 0.19],
+      [0.104, 0.194], [0.101, 0.206], [0.089, 0.222], [0.055, 0.226], [0.04, 0.21]],
+      cloth(look.scarfColor), female ? 1.04 : 1.16, 1.02)
+    wrap.position.y = 0.018
+    if (hood) wrap.scale.z = 1.19
+    const folds = wrap.geometry.attributes.position
+    for (let i = 0; i < folds.count; i++) {
+      const x = folds.getX(i), y = folds.getY(i), z = folds.getZ(i)
+      folds.setY(i, y - max(0, -z) * 0.22 + x * 0.08 * sin(y * 75))
     }
+    wrap.geometry.computeVertexNormals()
     const tailMat = [cloth(look.scarfColor), cloth('#' + new T.Color(look.scarfColor).multiplyScalar(0.78).getHexString())]
     for (let k = 0; k < 2; k++) {
       const tail = mesh(chest, track(new T.PlaneGeometry(1, 1, 2, 12), geometries), tailMat[k])
@@ -728,7 +716,7 @@ export function traveler(options = {}) {
     speed = Number.isFinite(speed) ? max(0, speed) : 0
 
     sp = damp(sp, speed, 9, dt)
-    const rot = root.rotation.y
+    const rot = options.preview ? 0 : root.rotation.y
     if (lastRot === null) lastRot = rot
     const rawTurn = dt > 0 ? angleDiff(rot, lastRot) / dt : 0
     lastRot = rot
@@ -759,14 +747,14 @@ export function traveler(options = {}) {
     swimMove = damp(swimMove, swimming ? smooth(sp / 2.5) : 0, 3, dt)
 
     // Small habits: breathing, blinking, shifting weight and looking about.
-    weightTimer -= dt
-    if (weightTimer <= 0) {
+    if (!options.preview) weightTimer -= dt
+    if (!options.preview && weightTimer <= 0) {
       weightTimer = 3.5 + Math.random() * 5
       weightGoal = Math.random() < 0.3 ? 0 : Math.random() < 0.5 ? -1 : 1
     }
     weight = damp(weight, weightGoal, 1.6, dt)
     lookTimer -= dt
-    if (lookTimer <= 0) {
+    if (!options.preview && lookTimer <= 0) {
       lookTimer = 2.5 + Math.random() * 4.5
       lookGoal = Math.random() < 0.35 ? [0, 0] : [(Math.random() - 0.5) * 1.1, (Math.random() - 0.5) * 0.3]
     }
@@ -778,8 +766,7 @@ export function traveler(options = {}) {
       blinkTimer = 2 + Math.random() * 4.5
     }
     blink = max(0, blink - dt)
-    const lid = blink > 0 ? 0.1 : 1
-    for (const eye of eyes) eye.scale.y = lid
+    blinkEyes(sin(pi * blink / 0.14))
 
     // Base pose: standing or moving, then air, landing and water layered on top.
     copyPose(base, newPoseZero)
@@ -863,10 +850,6 @@ export function traveler(options = {}) {
     // Clothing follows the legs and trails behind when moving.
     const trail = (0.05 + 0.12 * run) * walkW + 0.04 * airW
     for (const hem of hems) hem.update(pose.r.hipX, pose.l.hipX, trail, t + seed, 0.05 * abs(pose.bodyRoll))
-    if (braid) {
-      braid.rotation.x = 0.25 * walkW * (0.5 + run) + 0.06 * sin(phase * 2) * walkW - pose.spineX - pose.neckX
-      braid.rotation.z = 0.08 * sin(phase) * walkW - pose.bodyRoll * 0.6
-    }
     if (cloak) {
       const L = cloak.userData.length
       const lean = pose.pelvisX + pose.spineX + pose.chestX
@@ -883,6 +866,8 @@ export function traveler(options = {}) {
         const x = u * (wTop + (wBot - wTop) * v) + v * v * clamp(-turnRate * 0.05, -0.2, 0.2)
         let y = -v * L * (1 - 0.25 * flow * v)
         let z = 0.035 + 0.1 * v - 0.13 * 4 * u * u * (1 - v) ** 3 + v ** 1.6 * flow * 0.55 + wave * (0.02 + 0.05 * flow)
+        // Ease the cloak out over the tunic and the wider hem of a gown.
+        z += 0.065 * smooth(v * L * 1.6) + (gown ? 0.065 * smooth(v * L - 0.2) : 0)
         if (seated) {
           const floor = -0.5 - 0.1 * (1 - seated)
           if (y < floor) {
@@ -943,7 +928,7 @@ export function traveler(options = {}) {
     for (const m of materials) m.dispose()
   }
   update(0, 0)
-  return { root, shadow, update, dispose, avatar: look }
+  return { root, head, shadow, update, dispose, avatar: look }
 }
 
 const newPoseZero = newPose()

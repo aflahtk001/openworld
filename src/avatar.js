@@ -3,6 +3,14 @@
 // a valid value and older saves keep working.
 
 export const BODIES = ['male', 'female']
+export const FACE_SHAPES = ['natural', 'angular', 'soft']
+export const EYE_COLORS = {
+  brown: '#75452a',
+  hazel: '#987038',
+  green: '#4e795b',
+  blue: '#47789b',
+  gray: '#7c8993',
+}
 export const SKIN_TONES = {
   porcelain: '#f3d2bd',
   fair: '#e8b895',
@@ -33,11 +41,13 @@ export const BOOT_COLORS = ['#673330', '#1d1930', '#8b5a34', '#4a4a52', '#2d2016
 const MALE = Object.freeze({
   v: 2,
   body: 'male',
+  face: 'natural',
+  eyes: 'brown',
   skin: 'fair',
   hair: 'short',
   hairColor: '#3b2418',
   beard: 'none',
-  hat: 'straw',
+  hat: 'none',
   hatColor: '#bb743d',
   top: 'tunic',
   topColor: '#203056',
@@ -115,10 +125,12 @@ export function sanitizeAvatar(raw) {
   return {
     v: 2,
     body,
+    face: choice(a.face, FACE_SHAPES, d.face),
+    eyes: typeof a.eyes === 'string' && Object.hasOwn(EYE_COLORS, a.eyes) ? a.eyes : d.eyes,
     skin: typeof a.skin === 'string' && Object.hasOwn(SKIN_TONES, a.skin) ? a.skin : d.skin,
     hair: choice(a.hair, HAIR_STYLES, d.hair),
     hairColor: color(a.hairColor, d.hairColor),
-    beard: choice(a.beard, BEARDS, d.beard),
+    beard: body === 'female' ? 'none' : choice(a.beard, BEARDS, d.beard),
     hat: choice(a.hat, HATS, d.hat),
     hatColor: color(a.hatColor, d.hatColor),
     top: choice(a.top, TOPS, d.top),
@@ -166,6 +178,8 @@ export function randomAvatar(random = Math.random) {
     emblem: pick(EMBLEMS),
     scarf: random() < 0.4 ? 'scarf' : 'none',
     scarfColor: pick(SCARF_COLORS),
+    face: pick(FACE_SHAPES),
+    eyes: pick(Object.keys(EYE_COLORS)),
   })
 }
 
