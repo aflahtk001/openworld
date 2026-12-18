@@ -991,17 +991,17 @@ $('bagButton').onclick = $('fuse').onclick = () => {
 const frozen = () =>
   $('bag').open || !$('panel').hidden || !$('wardrobeScreen').hidden || panels.joinScreen.isOpen() || chat.isFocused()
 
-// The wardrobe can be opened at any time to change clothes. Other travelers
-// see the new look as soon as it is worn.
+// Only publish the new traveler when the player confirms the preview.
 function openWardrobe() {
   if (panels.joinScreen.isOpen() || !$('wardrobeScreen').hidden) return
   stop()
   const closet = wardrobe()
-  closet.set(heroLook)
-  closet.mount($('wardrobeMount'))
   $('wardrobeScreen').hidden = false
-  closet.start()
-  $('wardrobeDone').focus()
+  $('wardrobeDone').disabled = true
+  closet.start($('wardrobeMount'), heroLook, () => {
+    $('wardrobeDone').disabled = false
+  })
+  $('randomizeAvatar').focus()
 }
 function closeWardrobe(wear) {
   const screen = $('wardrobeScreen')
@@ -1015,10 +1015,10 @@ function closeWardrobe(wear) {
   applyHeroAvatar(look)
   if (joinedOnline) {
     network.sendAvatar(look).then((res) => {
-      if (!res?.ok) chat.addSystem(res?.error || 'Could not update your outfit.')
+      if (!res?.ok) chat.addSystem(res?.error || 'Could not update your traveler.')
     })
   }
-  notify('New outfit on.')
+  notify('Traveler updated.')
 }
 $('wardrobeButton').onclick = (e) => {
   e.currentTarget.blur()

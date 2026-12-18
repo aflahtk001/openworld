@@ -19,7 +19,7 @@ export const SKIN_TONES = {
   brown: '#8d5a3b',
   deep: '#5b3826',
 }
-export const HAIR_STYLES = ['short', 'long', 'braid', 'bun', 'shaved']
+export const HAIR_STYLES = ['short', 'parted', 'quiff', 'curly', 'bob', 'waves', 'long', 'braid', 'twinbraids', 'ponytail', 'halfup', 'bun', 'shaved']
 export const BEARDS = ['none', 'stubble', 'full']
 export const HATS = ['none', 'straw', 'felt', 'hood', 'circlet']
 export const TOPS = ['tunic', 'doublet']
@@ -152,17 +152,29 @@ export function avatarKey(raw) {
   return JSON.stringify(sanitizeAvatar(raw))
 }
 
-// A plausible everyday outfit, used for villagers and the Randomize button.
-export function randomAvatar(random = Math.random) {
+const FEMALE_HAIR_POOL = [
+  'long', 'long', 'waves', 'waves', 'braid', 'braid',
+  'twinbraids', 'twinbraids', 'ponytail', 'ponytail',
+  'halfup', 'halfup', 'bun', 'bob', 'bob', 'curly', 'parted',
+]
+const MALE_HAIR_POOL = [
+  'short', 'short', 'parted', 'parted', 'quiff', 'quiff',
+  'curly', 'shaved', 'long', 'waves', 'ponytail', 'bun', 'halfup',
+]
+
+// Villagers and first-time players get a random body. Subsequent rolls keep
+// the player's selection, including the matching hair, beard and clothing pools.
+export function randomAvatar(random = Math.random, previous = null, selectedBody = previous?.body) {
   const pick = (list) => list[Math.floor(random() * list.length) % list.length]
-  const body = random() < 0.5 ? 'female' : 'male'
+  const body = BODIES.includes(selectedBody) ? selectedBody : (random() < 0.5 ? 'female' : 'male')
   const female = body === 'female'
-  const cloth = pick(CLOTH_COLORS)
+  // A new tunic color guarantees a visible change even on two similar rolls.
+  const cloth = pick(previous ? CLOTH_COLORS.filter(c => c !== previous.topColor) : CLOTH_COLORS)
   return sanitizeAvatar({
     v: 2,
     body,
     skin: pick(Object.keys(SKIN_TONES)),
-    hair: female ? pick(['long', 'braid', 'bun', 'long']) : pick(['short', 'short', 'shaved', 'long', 'bun']),
+    hair: pick(female ? FEMALE_HAIR_POOL : MALE_HAIR_POOL),
     hairColor: pick(HAIR_COLORS.slice(0, 6)),
     beard: female ? 'none' : pick(['none', 'none', 'stubble', 'full']),
     hat: pick(['none', 'none', 'straw', 'felt', 'hood', female ? 'circlet' : 'none']),

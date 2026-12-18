@@ -48,9 +48,6 @@ export function createJoinScreen(options = {}) {
   const statusDot = statusEl?.querySelector('.status-dot')
   const statusText = $('joinStatusText')
   const closet = wardrobe()
-  closet.onChange((look) => {
-    if (isOpen()) saveAvatar(look)
-  })
 
   let onJoinCb = null
   let onSoloCb = null
@@ -69,6 +66,8 @@ export function createJoinScreen(options = {}) {
 
   function setBusy(flag) {
     busy = Boolean(flag)
+    closet.setBusy(busy)
+    if (soloBtn) soloBtn.disabled = busy
     if (submitBtn) {
       submitBtn.disabled = busy
       submitBtn.textContent = busy ? 'Entering…' : 'Enter the Valley'
@@ -120,13 +119,12 @@ export function createJoinScreen(options = {}) {
     try {
       saved = sanitizeName(localStorage.getItem(USERNAME_KEY) || '')
     } catch {}
-    closet.mount($('avatarCustomizer'))
     touched = false
     if (input) input.value = saved
     setBusy(false)
     setError('')
     screen.hidden = false
-    closet.start()
+    closet.start($('joinPreview'), closet.value, saveAvatar)
     input?.focus()
   }
 
@@ -164,6 +162,8 @@ export function createJoinScreen(options = {}) {
   })
 
   soloBtn?.addEventListener('click', () => {
+    if (busy) return
+    saveAvatar(getAvatar())
     const cb = onSoloCb
     close()
     cb?.()

@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { BODIES, DEFAULT_AVATAR, EYE_COLORS, FACE_SHAPES, avatarKey, avatarFromTint, defaultAvatar, randomAvatar, sanitizeAvatar } from '../src/avatar.js'
+import { BODIES, DEFAULT_AVATAR, EYE_COLORS, FACE_SHAPES, HAIR_STYLES, avatarKey, avatarFromTint, defaultAvatar, randomAvatar, sanitizeAvatar } from '../src/avatar.js'
 
 test('missing or broken avatars fall back to the default outfit', () => {
   for (const raw of [null, undefined, 'x', 5, [], {}]) assert.deepEqual(sanitizeAvatar(raw), { ...DEFAULT_AVATAR })
@@ -94,4 +94,74 @@ test('a plain tint becomes a full outfit', () => {
   const a = avatarFromTint(0x3a6ea5)
   assert.equal(a.topColor, '#3a6ea5')
   assert.equal(a.cloakColor, '#3a6ea5')
+})
+
+test('Randomize gives a visibly different traveler even when the random sequence repeats', () => {
+  const sameRoll = () => 0.31
+  const current = randomAvatar(sameRoll)
+  const saved = { ...current }
+  const next = randomAvatar(sameRoll, current)
+  assert.notEqual(next.topColor, current.topColor)
+  assert.deepEqual(current, saved)
+  assert.deepEqual(sanitizeAvatar(next), next)
+  assert.deepEqual(randomAvatar(sameRoll), current)
+})
+
+test('Randomize follows the chosen gender until the player switches it', () => {
+  let look = defaultAvatar('female')
+  for (const body of ['male', 'female', 'male']) {
+    look = randomAvatar(() => 0.42, look, body)
+    assert.equal(look.body, body)
+    for (const roll of [0.01, 0.97, 0.3, 0.51]) {
+      const next = randomAvatar(() => roll, look)
+      assert.equal(next.body, body)
+      assert.notEqual(next.topColor, look.topColor)
+      if (body === 'female') assert.equal(next.beard, 'none')
+      look = next
+    }
+  }
+})
+
+test('all 13 hair styles pass sanitizeAvatar and produce distinct avatarKeys', () => {
+  const expected = ['short', 'parted', 'quiff', 'curly', 'bob', 'waves', 'long', 'braid', 'twinbraids', 'ponytail', 'halfup', 'bun', 'shaved']
+  assert.deepEqual(HAIR_STYLES, expected)
+
+  const allKeys = new Set()
+  for (const body of BODIES) {
+    const bodyKeys = new Set()
+    for (const hair of HAIR_STYLES) {
+      const look = { ...defaultAvatar(body), hair }
+      const sanitized = sanitizeAvatar(JSON.parse(JSON.stringify(look)))
+      assert.equal(sanitized.hair, hair)
+      assert.deepEqual(sanitized, look)
+      const key = avatarKey(sanitized)
+      bodyKeys.add(key)
+      allKeys.add(key)
+    }
+    assert.equal(bodyKeys.size, 13)
+  }
+  assert.equal(allKeys.size, 26)
+})
+
+test('randomAvatar generates varied valid hairstyles from expanded male and female pools', () => {
+  const expectedPools = {
+    female: ['long', 'waves', 'braid', 'twinbraids', 'ponytail', 'halfup', 'bun', 'bob', 'curly', 'parted'],
+    male: ['short', 'parted', 'quiff', 'curly', 'shaved', 'long', 'waves', 'ponytail', 'bun', 'halfup'],
+  }
+
+  let seed = 1
+  const random = () => ((seed = (seed * 16807) % 2147483647) - 1) / 2147483646
+
+  for (const body of BODIES) {
+    const seen = new Set()
+    const allowed = new Set(expectedPools[body])
+    for (let i = 0; i < 400; i++) {
+      const a = randomAvatar(random, null, body)
+      assert.equal(a.body, body)
+      assert.equal(HAIR_STYLES.includes(a.hair), true)
+      assert.equal(allowed.has(a.hair), true, `unexpected ${body} hair: ${a.hair}`)
+      seen.add(a.hair)
+    }
+    assert.deepEqual([...seen].sort(), [...allowed].sort())
+  }
 })

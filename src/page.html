@@ -84,7 +84,7 @@
                 <circle cx="12" cy="12" r="3" />
               </svg>
             </button>
-            <button id="wardrobeButton" title="Wardrobe (O)" aria-label="Open wardrobe">
+            <button id="wardrobeButton" title="Change traveler (O)" aria-label="Change traveler" aria-haspopup="dialog">
               <svg viewBox="0 0 24 24">
                 <path d="M9 3h6l1.5 2.5L21 7l-2 5-2.5-1V21h-9V11L5 12 3 7l4.5-1.5z" />
               </svg>
@@ -217,22 +217,43 @@
       <section id="panel" hidden></section>
       <section id="wardrobeScreen" hidden role="dialog" aria-modal="true" aria-labelledby="wardrobeTitle">
         <div class="dialog wardrobe-window">
-          <h1 id="wardrobeTitle">Wardrobe</h1>
+          <h1 id="wardrobeTitle">Change traveler</h1>
           <div id="wardrobeMount"></div>
           <div class="wardrobe-footer">
             <button id="wardrobeCancel" type="button" class="solo-btn">Cancel</button>
-            <button id="wardrobeDone" type="button" class="primary">Wear this</button>
+            <button id="wardrobeDone" type="button" class="primary">Use character</button>
           </div>
         </div>
       </section>
       <section id="joinScreen" hidden role="dialog" aria-modal="true" aria-labelledby="joinTitle">
         <div class="dialog join-window">
-          <div class="ornament">✧</div>
-          <h1 id="joinTitle">The Seven Kingdoms</h1>
-          <p class="join-sub">Name your traveler and dress them as you like. Your look and progress save automatically.</p>
-          <div id="joinStatus" data-status="disconnected">
-            <span class="status-dot" data-status="disconnected"></span>
-            <span id="joinStatusText">Connecting to valley…</span>
+          <div id="joinPreview">
+            <div id="travelerPreview">
+              <canvas id="travelerCanvas" aria-label="Traveler preview. Drag to turn." title="Drag to turn"></canvas>
+              <fieldset id="travelerGender" aria-label="Traveler gender">
+                <label><input type="radio" name="gender" value="male" /><span>Male</span></label>
+                <label><input type="radio" name="gender" value="female" /><span>Female</span></label>
+              </fieldset>
+              <button id="randomizeAvatar" type="button">
+                <svg viewBox="0 0 24 24" aria-hidden="true">
+                  <path d="M3 6h2c6 0 8 12 14 12h2m-3-3 3 3-3 3M3 18h2c2 0 3.5-1.4 5-3.4M14 9.4C15.5 7.4 17 6 19 6h2m-3-3 3 3-3 3"/>
+                </svg>
+                Randomize
+              </button>
+            </div>
+          </div>
+          <div class="join-heading">
+            <div class="join-crest" aria-hidden="true">
+              <svg viewBox="0 0 44 34" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round">
+                <path d="M7 24 3 7l11 10L22 3l8 14L41 7l-4 17zM8 29h28"/>
+                <path d="m22 14 3 4-3 4-3-4Z" fill="currentColor" stroke="none"/>
+              </svg>
+            </div>
+            <h1 id="joinTitle">The Seven Kingdoms</h1>
+            <div id="joinStatus" data-status="disconnected">
+              <span class="status-dot" data-status="disconnected"></span>
+              <span id="joinStatusText">Connecting to valley…</span>
+            </div>
           </div>
           <form id="joinForm" novalidate autocomplete="off">
             <label class="join-label" for="joinName">Traveler Name</label>
@@ -244,7 +265,6 @@
               autocomplete="nickname"
               spellcheck="false"
             />
-            <div id="avatarCustomizer" aria-label="Character customization"></div>
             <div id="joinError" class="join-error" role="alert" aria-live="polite"></div>
             <button id="joinSubmit" type="submit" class="primary">Enter the Valley</button>
             <button id="joinSolo" type="button" class="solo-btn">Explore Solo</button>
