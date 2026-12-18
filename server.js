@@ -10,6 +10,7 @@ import { Server } from 'socket.io'
 import { buildDist } from './build.mjs'
 import { bounds } from './src/bounds.js'
 import { createStorage } from './src/storage.js'
+import { sanitizeAvatar } from './src/avatar.js'
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
 
@@ -60,12 +61,6 @@ const DEFAULT_STATE = Object.freeze({
   seat: -1,
 })
 
-const DEFAULT_AVATAR = Object.freeze({
-  coat: 'indigo',
-  scarf: 'crimson',
-  hat: 'straw',
-})
-
 const DEFAULT_VOICE = Object.freeze({
   muted: true,
   speaking: false,
@@ -79,9 +74,6 @@ const EVENT_SPOTS = [
   { id: 'summit', name: 'The Eyrie Beacon', x: -5, z: -286 },
 ]
 
-const ALLOWED_COATS = new Set(['indigo', 'crimson', 'jade', 'violet', 'slate', 'amber'])
-const ALLOWED_SCARVES = new Set(['crimson', 'gold', 'sakura', 'teal', 'ivory'])
-const ALLOWED_HATS = new Set(['straw', 'midnight', 'crimson'])
 const ALLOWED_EMOTES = new Set(['wave', 'dance', 'bow', 'cheer', 'sit', 'lantern'])
 const ALLOWED_REACTIONS = new Set(['❤️', '❤', '🌸', '👏', '✨', '🏮', '👋', '😊', '🎉', '💫'])
 const ALLOWED_REPORT_REASONS = new Set(['spam', 'harassment', 'inappropriate_name', 'other'])
@@ -227,23 +219,6 @@ function sanitizeInitialState(raw) {
     room: Number.isInteger(s.room) && s.room >= -1 && s.room <= 30 ? s.room : DEFAULT_STATE.room,
     boatId: isValidBoatId(s.boatId) ? s.boatId : DEFAULT_STATE.boatId,
     seat: isValidSeat(s.seat) ? s.seat : DEFAULT_STATE.seat,
-  }
-}
-
-function sanitizeAvatarPart(raw, allowedSet, fallback) {
-  if (typeof raw !== 'string') return fallback
-  const clean = raw.trim().toLowerCase()
-  if (allowedSet.has(clean)) return clean
-  if (/^#[0-9a-f]{6}$/.test(clean)) return clean
-  return fallback
-}
-
-function sanitizeAvatar(raw) {
-  const a = raw && typeof raw === 'object' ? raw : {}
-  return {
-    coat: sanitizeAvatarPart(a.coat, ALLOWED_COATS, DEFAULT_AVATAR.coat),
-    scarf: sanitizeAvatarPart(a.scarf, ALLOWED_SCARVES, DEFAULT_AVATAR.scarf),
-    hat: sanitizeAvatarPart(a.hat, ALLOWED_HATS, DEFAULT_AVATAR.hat),
   }
 }
 
@@ -1219,7 +1194,7 @@ let shuttingDown = false
 async function shutdown(signal) {
   if (shuttingDown) return
   shuttingDown = true
-  console.log(`Shutting down Veil of Lanterns server (${signal})...`)
+  console.log(`Shutting down The Seven Kingdoms server (${signal})...`)
   try {
     await storage.flush()
   } catch (err) {
@@ -1235,6 +1210,6 @@ process.on('SIGINT', () => shutdown('SIGINT'))
 process.on('SIGTERM', () => shutdown('SIGTERM'))
 
 httpServer.listen(PORT, '0.0.0.0', () => {
-  console.log(`Veil of Lanterns server listening on http://0.0.0.0:${PORT}`)
+  console.log(`The Seven Kingdoms server listening on http://0.0.0.0:${PORT}`)
   console.log(`[storage] mode=${storage.getMode()}`)
 })

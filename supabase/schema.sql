@@ -1,4 +1,4 @@
--- Optional Supabase schema for Veil of Lanterns permanent world persistence.
+-- Optional Supabase schema for The Seven Kingdoms permanent world persistence.
 -- Uses prefixed table names (`lanterns_*`) so it never collides with existing tables
 -- in a shared Supabase project.
 -- If SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY are unset, server.js uses local

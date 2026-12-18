@@ -4,12 +4,12 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no" />
     <meta name="theme-color" content="#101835" />
-    <title>Veil of Lanterns</title>
+    <title>The Seven Kingdoms</title>
     <!-- styles -->
   </head>
   <body>
     <main id="game">
-      <canvas id="world" aria-label="Veil of Lanterns, third person exploration game"></canvas>
+      <canvas id="world" aria-label="The Seven Kingdoms, third person exploration game"></canvas>
       <div id="veil"></div>
       <div id="nameplates" aria-hidden="true"></div>
       <div id="hud">
@@ -82,6 +82,11 @@
               <svg viewBox="0 0 24 24">
                 <path d="M2 12s3.6-6.5 10-6.5S22 12 22 12s-3.6 6.5-10 6.5S2 12 2 12Z" />
                 <circle cx="12" cy="12" r="3" />
+              </svg>
+            </button>
+            <button id="wardrobeButton" title="Wardrobe (O)" aria-label="Open wardrobe">
+              <svg viewBox="0 0 24 24">
+                <path d="M9 3h6l1.5 2.5L21 7l-2 5-2.5-1V21h-9V11L5 12 3 7l4.5-1.5z" />
               </svg>
             </button>
             <button id="mapButton" title="World map (M)" aria-label="World map">
@@ -210,11 +215,21 @@
         </button>
       </div>
       <section id="panel" hidden></section>
+      <section id="wardrobeScreen" hidden role="dialog" aria-modal="true" aria-labelledby="wardrobeTitle">
+        <div class="dialog wardrobe-window">
+          <h1 id="wardrobeTitle">Wardrobe</h1>
+          <div id="wardrobeMount"></div>
+          <div class="wardrobe-footer">
+            <button id="wardrobeCancel" type="button" class="solo-btn">Cancel</button>
+            <button id="wardrobeDone" type="button" class="primary">Wear this</button>
+          </div>
+        </div>
+      </section>
       <section id="joinScreen" hidden role="dialog" aria-modal="true" aria-labelledby="joinTitle">
         <div class="dialog join-window">
           <div class="ornament">✧</div>
-          <h1 id="joinTitle">Veil of Lanterns</h1>
-          <p class="join-sub">Enter your traveler name to join the valley — your progress saves automatically.</p>
+          <h1 id="joinTitle">The Seven Kingdoms</h1>
+          <p class="join-sub">Name your traveler and dress them as you like. Your look and progress save automatically.</p>
           <div id="joinStatus" data-status="disconnected">
             <span class="status-dot" data-status="disconnected"></span>
             <span id="joinStatusText">Connecting to valley…</span>
@@ -229,37 +244,7 @@
               autocomplete="nickname"
               spellcheck="false"
             />
-            <div id="avatarCustomizer" aria-label="Outfit customization">
-              <div class="custom-row">
-                <span class="custom-label">Coat</span>
-                <div class="swatch-group" id="coatSwatches" role="radiogroup" aria-label="Coat color">
-                  <button type="button" class="swatch" data-coat="indigo" style="--swatch:#203056" aria-label="Indigo coat" aria-pressed="true"></button>
-                  <button type="button" class="swatch" data-coat="crimson" style="--swatch:#7a2330" aria-label="Crimson coat" aria-pressed="false"></button>
-                  <button type="button" class="swatch" data-coat="jade" style="--swatch:#1f5148" aria-label="Jade coat" aria-pressed="false"></button>
-                  <button type="button" class="swatch" data-coat="violet" style="--swatch:#422b64" aria-label="Violet coat" aria-pressed="false"></button>
-                  <button type="button" class="swatch" data-coat="slate" style="--swatch:#3a556e" aria-label="Slate coat" aria-pressed="false"></button>
-                  <button type="button" class="swatch" data-coat="amber" style="--swatch:#8a5624" aria-label="Amber coat" aria-pressed="false"></button>
-                </div>
-              </div>
-              <div class="custom-row">
-                <span class="custom-label">Scarf</span>
-                <div class="swatch-group" id="scarfSwatches" role="radiogroup" aria-label="Scarf accent">
-                  <button type="button" class="swatch" data-scarf="crimson" style="--swatch:#e32628" aria-label="Crimson scarf" aria-pressed="true"></button>
-                  <button type="button" class="swatch" data-scarf="gold" style="--swatch:#ffc66d" aria-label="Gold scarf" aria-pressed="false"></button>
-                  <button type="button" class="swatch" data-scarf="sakura" style="--swatch:#f08cae" aria-label="Sakura scarf" aria-pressed="false"></button>
-                  <button type="button" class="swatch" data-scarf="teal" style="--swatch:#34a89a" aria-label="Teal scarf" aria-pressed="false"></button>
-                  <button type="button" class="swatch" data-scarf="ivory" style="--swatch:#f3ead8" aria-label="Ivory scarf" aria-pressed="false"></button>
-                </div>
-              </div>
-              <div class="custom-row">
-                <span class="custom-label">Hat</span>
-                <div class="hat-group" id="hatChoices" role="radiogroup" aria-label="Hat style">
-                  <button type="button" class="hat-btn" data-hat="straw" aria-pressed="true">Straw</button>
-                  <button type="button" class="hat-btn" data-hat="midnight" aria-pressed="false">Midnight</button>
-                  <button type="button" class="hat-btn" data-hat="crimson" aria-pressed="false">Crimson</button>
-                </div>
-              </div>
-            </div>
+            <div id="avatarCustomizer" aria-label="Character customization"></div>
             <div id="joinError" class="join-error" role="alert" aria-live="polite"></div>
             <button id="joinSubmit" type="submit" class="primary">Enter the Valley</button>
             <button id="joinSolo" type="button" class="solo-btn">Explore Solo</button>
@@ -267,7 +252,7 @@
         </div>
       </section>
       <div id="loading">
-        <h1>Veil of Lanterns</h1>
+        <h1>The Seven Kingdoms</h1>
         <div>Lighting the valley…</div>
       </div>
     </main>

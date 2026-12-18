@@ -21,6 +21,8 @@ import { ground, home, doors, spirits, region, blocked, bridgeRails, nearbyWalls
 import { atPeak, aurora, onMountain, summit, terrainHeight, winter } from './terrain.js'
 import { basinAt, lakeArrival, waterLevel } from './headwaters.js'
 import { nearbySeating, seats } from './seating.js'
+import { avatarKey, sanitizeAvatar } from './avatar.js'
+import { wardrobe, saveAvatar } from './wardrobe.js'
 
 const $ = (id) => document.getElementById(id)
 const canvas = $('world')
@@ -277,16 +279,13 @@ const panels = interfacePanels({
   },
 })
 
-function avatarKey(avatar) {
-  if (!avatar || typeof avatar !== 'object') return ''
-  return `${avatar.coat || ''}:${avatar.scarf || ''}:${avatar.hat || ''}`
-}
-
+let heroLook = sanitizeAvatar(null)
 function applyHeroAvatar(nextAvatar) {
   if (!nextAvatar) return
   const key = avatarKey(nextAvatar)
   if (currentHeroAvatar === key) return
   currentHeroAvatar = key
+  heroLook = sanitizeAvatar(nextAvatar)
   const next = traveler({ avatar: nextAvatar })
   next.root.position.copy(hero.root.position)
   next.root.rotation.copy(hero.root.rotation)
@@ -711,9 +710,7 @@ function applyProfile(profile, reconnected = false) {
   }
   if (profile.avatar) {
     applyHeroAvatar(profile.avatar)
-    try {
-      localStorage.setItem('lanterns-avatar-v1', JSON.stringify(profile.avatar))
-    } catch {}
+    saveAvatar(profile.avatar)
   }
   if (changed) save()
   if (profile.returning && !reconnected) {
@@ -991,7 +988,44 @@ $('bagButton').onclick = $('fuse').onclick = () => {
   stop()
   fireworks.open()
 }
-const frozen = () => $('bag').open || !$('panel').hidden || panels.joinScreen.isOpen() || chat.isFocused()
+const frozen = () =>
+  $('bag').open || !$('panel').hidden || !$('wardrobeScreen').hidden || panels.joinScreen.isOpen() || chat.isFocused()
+
+// The wardrobe can be opened at any time to change clothes. Other travelers
+// see the new look as soon as it is worn.
+function openWardrobe() {
+  if (panels.joinScreen.isOpen() || !$('wardrobeScreen').hidden) return
+  stop()
+  const closet = wardrobe()
+  closet.set(heroLook)
+  closet.mount($('wardrobeMount'))
+  $('wardrobeScreen').hidden = false
+  closet.start()
+  $('wardrobeDone').focus()
+}
+function closeWardrobe(wear) {
+  const screen = $('wardrobeScreen')
+  if (screen.hidden) return
+  const closet = wardrobe()
+  closet.stop()
+  screen.hidden = true
+  if (!wear) return
+  const look = closet.value
+  saveAvatar(look)
+  applyHeroAvatar(look)
+  if (joinedOnline) {
+    network.sendAvatar(look).then((res) => {
+      if (!res?.ok) chat.addSystem(res?.error || 'Could not update your outfit.')
+    })
+  }
+  notify('New outfit on.')
+}
+$('wardrobeButton').onclick = (e) => {
+  e.currentTarget.blur()
+  openWardrobe()
+}
+$('wardrobeDone').onclick = () => closeWardrobe(true)
+$('wardrobeCancel').onclick = () => closeWardrobe(false)
 
 function openJoinPrompt() {
   if (window.location?.protocol === 'file:') {
@@ -1251,6 +1285,10 @@ function stop() {
 }
 window.addEventListener('blur', stop)
 window.addEventListener('keydown', (e) => {
+  if (!$('wardrobeScreen').hidden) {
+    if (e.code === 'Escape') closeWardrobe(false)
+    return
+  }
   if ($('bag').open || e.repeat || e.altKey || e.ctrlKey || e.metaKey) return
   const tag = document.activeElement?.tagName
   if (tag === 'INPUT' || tag === 'TEXTAREA') return
@@ -1265,6 +1303,7 @@ window.addEventListener('keydown', (e) => {
   if (e.code === 'KeyF') music.toggle()
   if (frozen()) return
   if (e.code === 'KeyB') return $('bagButton').click()
+  if (e.code === 'KeyO') return openWardrobe()
   if (e.code === 'KeyC') return setView(!firstPerson)
   if (e.code === 'KeyT' || e.code === 'Enter') {
     e.preventDefault()

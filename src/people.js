@@ -2,38 +2,26 @@ import * as T from 'three'
 import { Builder, pi, sin, cos, unlit, V, rand, pick } from './art.js'
 import { ground } from './land.js'
 import { snowOffset } from './terrain.js'
+import { traveler } from './traveler.js'
+import { randomAvatar } from './avatar.js'
 
-function citizen(group, cloak, height) {
-  const body = new T.Group()
-  group.add(body)
-  const b = new Builder(body)
-  const hair = pick([0x2c1626, 0x22213a, 0x502935])
-  const sash = 0xffca73
-  b.tube(0, 0.58, 0, 0.19, 0.365, 0.98, cloak, 12)
-  b.tube(0, 0.14, 0, 0.344, 0.36, 0.051, sash, 12)
-  b.tube(0, 1.215, 0, 0.25, 0.197, 0.42, cloak, 12)
-  b.tube(0, 1.064, 0, 0.22, 0.215, 0.086, sash, 12)
-  b.tube(0, 1.44, 0, 0.138, 0.238, 0.093, sash, 12)
-  b.ball(0, 1.62, 0, 0.367, 0.441, 0.374, 0xecad86)
-  b.ball(0, 1.698, 0.064, 0.402, 0.411, 0.389, hair)
-  b.ball(0, 1.915, 0.091, 0.206, 0.209, 0.197, hair)
-  b.tube(0, 1.84, 0.092, 0.095, 0.09, 0.065, sash)
-  for (let s of [-1, 1]) {
-    b.ball(s * 0.075, 1.638, -0.171, 0.034, 0.056, 0.027, hair)
-    b.ball(s * 0.161, 1.591, 0, 0.071, 0.281, 0.218, hair)
-    b.beam(V(s * 0.218, 1.37, 0), V(s * 0.284, 1.03, -0.147), 0.12, cloak, 0.149)
-    b.ball(s * 0.285, 1, -0.181, 0.136, 0.145, 0.154, 0xf4bc94)
-    b.ball(s * 0.117, 0.071, -0.063, 0.19, 0.144, 0.28, hair)
+// Villagers use the same jointed figures as players, each with its own
+// everyday outfit. The same seed gives the same people on every visit.
+function seeded(n) {
+  let a = (n * 2654435761) >>> 0
+  return () => {
+    a = (a + 0x6d2b79f5) >>> 0
+    let t = a
+    t = Math.imul(t ^ (t >>> 15), t | 1)
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61)
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296
   }
-  b.shadow(0, 0, 0, 1.55, 1.25)
-  b.finish()
-  body.scale.setScalar(height)
-  return body
 }
+const heading = (dx, dz) => Math.atan2(-dx, -dz)
+const turnToward = (from, to, k) => from + Math.atan2(Math.sin(to - from), Math.cos(to - from)) * k
 
 export function guests(scene, dance = false) {
   const updates = []
-  const colors = [0x378995, 0xbf425e, 0x74479a, 0x3863a2, 0x3f7964, 0xaa503a]
   if (dance) {
     for (const [i, [x, z]] of [
       [-3, 1.3],
@@ -44,14 +32,24 @@ export function guests(scene, dance = false) {
       const pair = new T.Group()
       pair.position.set(x, 0, z)
       scene.add(pair)
-      for (const s of [-1, 1]) {
-        const guest = citizen(pair, colors[i + (s > 0 ? 2 : 0)], 1 + 0.063 * s)
-        guest.position.z = s * 0.57
-        if (s < 0) guest.rotation.y = pi
-      }
+      const dancers = [-1, 1].map((s, k) => {
+        rand() // keep the shared world seed in step with the earlier figures
+        const random = seeded(101 + i * 2 + k)
+        const look = randomAvatar(random)
+        const person = traveler({ avatar: { ...look, body: k ? 'female' : 'male', cloak: 'none', hat: 'none' } })
+        person.root.position.z = s * 0.57
+        if (s < 0) person.root.rotation.y = pi
+        person.shadow.position.set(0, 0.03, s * 0.57)
+        pair.add(person.root, person.shadow)
+        return person
+      })
+      let last = null
       updates.push((t) => {
+        const dt = last === null ? 0 : Math.min(0.1, t - last)
+        last = t
         pair.rotation.y = t * 0.76 + i
         pair.position.z = z + 0.43 * sin(t + i)
+        for (const person of dancers) person.update(t, dt, 0, false, false, 'dance')
       })
     }
   } else {
@@ -68,16 +66,65 @@ export function guests(scene, dance = false) {
       [251, 204, 9],
       [44, -213, 7],
     ].entries()) {
-      const person = citizen(scene, colors[i % 6], rand(0.89, 1.09))
-      person.position.set(x, ground(x, z), z)
+      rand(), rand() // keep the shared world seed in step with the earlier figures
+      const random = seeded(7 + i)
+      const person = traveler({ avatar: randomAvatar(random) })
+      scene.add(person.root, person.shadow)
+      // Walk between two ends of a short path at a person's pace, stop for a
+      // while at each end, glance around, then turn and walk back.
+      const ends = [
+        { x: x - 0.45, z: z - range },
+        { x: x + 0.45, z: z + range },
+      ]
+      const pace = 1.05 + random() * 0.4
+      const state = { at: { ...ends[0] }, goal: 1, wait: random() * 3, greeted: false, waving: 0 }
+      state.at.z += random() * range
+      person.root.rotation.y = heading(ends[1].x - ends[0].x, ends[1].z - ends[0].z)
+      let last = null
       updates.push((t, player) => {
-        person.visible = Math.hypot(player.x - x, player.z - z) < 115
-        if (!person.visible) return
-        const a = i * 2.4 + (t * 1.24) / range
-        person.position.z = z + sin(a) * range
-        person.position.x = x + 0.86 * cos(a)
-        person.rotation.y = Math.atan2(sin(a) * 0.86, -cos(a) * range)
-        person.position.y = ground(person.position.x, person.position.z) + 0.024 * (1 + sin(t * 6 + i))
+        const dt = last === null ? 0 : Math.min(0.1, t - last)
+        last = t
+        const away = Math.hypot(player.x - state.at.x, player.z - state.at.z)
+        const visible = away < 115
+        person.root.visible = person.shadow.visible = visible
+        if (!visible) return
+        let speed = 0
+        const goal = ends[state.goal]
+        const dx = goal.x - state.at.x,
+          dz = goal.z - state.at.z
+        const left = Math.hypot(dx, dz)
+        if (away > 12) state.greeted = false
+        if (state.wait > 0) {
+          state.wait -= dt
+          // Face a traveler who comes close, and greet them once.
+          if (away < 5) {
+            person.root.rotation.y = turnToward(person.root.rotation.y, heading(player.x - state.at.x, player.z - state.at.z), 1 - Math.exp(-dt * 4))
+            if (!state.greeted) {
+              state.greeted = true
+              state.waving = 2.2
+              state.wait = Math.max(state.wait, 3)
+            }
+          } else if (state.wait < 0.8) {
+            person.root.rotation.y = turnToward(person.root.rotation.y, heading(dx, dz), 1 - Math.exp(-dt * 5))
+          }
+        } else if (left < 0.1) {
+          state.goal = 1 - state.goal
+          state.wait = 1.5 + random() * 4
+        } else if (away < 2.2) {
+          // Step aside rather than walking through the traveler.
+          state.wait = 1.2
+        } else {
+          const step = Math.min(left, pace * dt)
+          state.at.x += (dx / left) * step
+          state.at.z += (dz / left) * step
+          speed = pace
+          person.root.rotation.y = turnToward(person.root.rotation.y, heading(dx, dz), 1 - Math.exp(-dt * 6))
+        }
+        state.waving = Math.max(0, state.waving - dt)
+        const y = ground(state.at.x, state.at.z)
+        person.root.position.set(state.at.x, y, state.at.z)
+        person.shadow.position.set(state.at.x, y + 0.04, state.at.z)
+        person.update(t, dt, speed, false, false, state.waving > 0 ? 'wave' : null)
       })
     }
   }

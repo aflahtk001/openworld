@@ -1,5 +1,6 @@
 import { mkdir, readFile, rename, writeFile } from 'node:fs/promises'
 import { placeName } from './names.js'
+import { sanitizeAvatar } from './avatar.js'
 import path from 'node:path'
 
 const MAX_REPORTS_STORED = 200
@@ -28,12 +29,7 @@ function normalizeVisited(raw) {
 }
 
 function normalizeAvatar(raw) {
-  const a = raw && typeof raw === 'object' ? raw : {}
-  return {
-    coat: typeof a.coat === 'string' && a.coat ? a.coat : 'indigo',
-    scarf: typeof a.scarf === 'string' && a.scarf ? a.scarf : 'crimson',
-    hat: typeof a.hat === 'string' && a.hat ? a.hat : 'straw',
-  }
+  return sanitizeAvatar(raw)
 }
 
 export function createStorage({

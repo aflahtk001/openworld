@@ -6,45 +6,10 @@ import { pi, clamp } from './art.js'
 import { valley } from './bounds.js'
 import { trailheads } from './frontier.js'
 import { heath } from './north.js'
+import { wardrobe, saveAvatar } from './wardrobe.js'
 
 const $ = (id) => document.getElementById(id)
 const USERNAME_KEY = 'lanterns-username-v1'
-const AVATAR_KEY = 'lanterns-avatar-v1'
-const COAT_PRESETS = new Set(['indigo', 'crimson', 'jade', 'violet', 'slate', 'amber'])
-const SCARF_PRESETS = new Set(['crimson', 'gold', 'sakura', 'teal', 'ivory'])
-const HAT_PRESETS = new Set(['straw', 'midnight', 'crimson'])
-const DEFAULT_AVATAR = { coat: 'indigo', scarf: 'crimson', hat: 'straw' }
-
-function sanitizeAvatar(raw) {
-  return {
-    coat: COAT_PRESETS.has(raw?.coat) ? raw.coat : DEFAULT_AVATAR.coat,
-    scarf: SCARF_PRESETS.has(raw?.scarf) ? raw.scarf : DEFAULT_AVATAR.scarf,
-    hat: HAT_PRESETS.has(raw?.hat) ? raw.hat : DEFAULT_AVATAR.hat,
-  }
-}
-
-function loadAvatar() {
-  try {
-    const parsed = JSON.parse(localStorage.getItem(AVATAR_KEY) || 'null')
-    return sanitizeAvatar(parsed)
-  } catch {
-    return { ...DEFAULT_AVATAR }
-  }
-}
-
-function saveAvatar(avatar) {
-  try {
-    localStorage.setItem(AVATAR_KEY, JSON.stringify(avatar))
-  } catch {}
-}
-
-function hasSavedAvatar() {
-  try {
-    return Boolean(localStorage.getItem(AVATAR_KEY))
-  } catch {
-    return false
-  }
-}
 const STATUS_LABELS = {
   connected: 'Valley online',
   connecting: 'Connecting to valley…',
@@ -82,56 +47,18 @@ export function createJoinScreen(options = {}) {
   const statusEl = $('joinStatus')
   const statusDot = statusEl?.querySelector('.status-dot')
   const statusText = $('joinStatusText')
-  const coatSwatches = $('coatSwatches')
-  const scarfSwatches = $('scarfSwatches')
-  const hatChoices = $('hatChoices')
+  const closet = wardrobe()
+  closet.onChange((look) => {
+    if (isOpen()) saveAvatar(look)
+  })
 
   let onJoinCb = null
   let onSoloCb = null
   let stopFn = options.stop ?? null
   let busy = false
   let touched = false
-  let avatar = loadAvatar()
-  let hasCustomOrSavedAvatar = hasSavedAvatar()
-
-  function syncAvatarButtons() {
-    if (coatSwatches) {
-      for (const btn of coatSwatches.querySelectorAll('[data-coat]')) {
-        btn.setAttribute('aria-pressed', String(btn.dataset.coat === avatar.coat))
-      }
-    }
-    if (scarfSwatches) {
-      for (const btn of scarfSwatches.querySelectorAll('[data-scarf]')) {
-        btn.setAttribute('aria-pressed', String(btn.dataset.scarf === avatar.scarf))
-      }
-    }
-    if (hatChoices) {
-      for (const btn of hatChoices.querySelectorAll('[data-hat]')) {
-        btn.setAttribute('aria-pressed', String(btn.dataset.hat === avatar.hat))
-      }
-    }
-  }
-
-  function bindAvatarGroup(container, attr, allowedSet, key) {
-    container?.addEventListener('click', (e) => {
-      const btn = e.target.closest(`[data-${attr}]`)
-      if (!btn || busy) return
-      const val = btn.dataset[attr]
-      if (!allowedSet.has(val)) return
-      hasCustomOrSavedAvatar = true
-      avatar[key] = val
-      saveAvatar(avatar)
-      syncAvatarButtons()
-    })
-  }
-
-  bindAvatarGroup(coatSwatches, 'coat', COAT_PRESETS, 'coat')
-  bindAvatarGroup(scarfSwatches, 'scarf', SCARF_PRESETS, 'scarf')
-  bindAvatarGroup(hatChoices, 'hat', HAT_PRESETS, 'hat')
-  syncAvatarButtons()
-
   function getAvatar() {
-    return { ...avatar }
+    return closet.value
   }
 
   function setError(msg) {
@@ -163,6 +90,7 @@ export function createJoinScreen(options = {}) {
   function close() {
     if (!screen) return
     screen.hidden = true
+    closet.stop()
     setBusy(false)
     setError('')
     if (document.activeElement && screen.contains(document.activeElement)) {
@@ -192,14 +120,13 @@ export function createJoinScreen(options = {}) {
     try {
       saved = sanitizeName(localStorage.getItem(USERNAME_KEY) || '')
     } catch {}
-    hasCustomOrSavedAvatar = hasSavedAvatar()
-    avatar = loadAvatar()
-    syncAvatarButtons()
+    closet.mount($('avatarCustomizer'))
     touched = false
     if (input) input.value = saved
     setBusy(false)
     setError('')
     screen.hidden = false
+    closet.start()
     input?.focus()
   }
 
@@ -232,8 +159,8 @@ export function createJoinScreen(options = {}) {
     try {
       localStorage.setItem(USERNAME_KEY, res.name)
     } catch {}
-    if (hasCustomOrSavedAvatar) saveAvatar(avatar)
-    onJoinCb?.(res.name, hasCustomOrSavedAvatar ? getAvatar() : null)
+    saveAvatar(getAvatar())
+    onJoinCb?.(res.name, getAvatar())
   })
 
   soloBtn?.addEventListener('click', () => {
@@ -581,7 +508,7 @@ export function interfacePanels({
   }
   function paused(complete = false) {
     show(`<div class="pause-window">
-      <div class="ornament">✧</div><h1>${complete ? 'The Seven Lights' : 'Veil of Lanterns'}</h1>
+      <div class="ornament">✧</div><h1>${complete ? 'The Seven Lights' : 'The Seven Kingdoms'}</h1>
       <p>${complete ? 'All seven spirits have returned. Their lights now shine above King’s Landing. Explore freely or revisit the islands from your map.' : 'Follow the gold diamond to find the seven spirit lanterns. Some are hidden inside buildings.'}</p>
       <div class="instructions">
         <span>Move</span><b>W A S D</b><span>Look around</span><b>Drag or arrow keys</b>

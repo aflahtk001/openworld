@@ -1,4 +1,4 @@
-# Veil of Lanterns art prompts
+# The Seven Kingdoms art prompts
 
 The built-in image generator created both textures. The game uses WebP versions.
 
