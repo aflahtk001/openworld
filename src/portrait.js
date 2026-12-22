@@ -11,6 +11,11 @@ import short from '../assets/avatars/short02.webp'
 import long from '../assets/avatars/long01.webp'
 import braid from '../assets/avatars/braid01.webp'
 import bun from '../assets/avatars/ponytail01.webp'
+import packedHair from '../assets/avatars/hair.bin'
+import afro from '../assets/avatars/afro01.webp'
+import bobbed from '../assets/avatars/bob02.webp'
+import cropped from '../assets/avatars/short01.webp'
+import swept from '../assets/avatars/short03.webp'
 
 // Reuse the same UVs, index buffers and fitted meshes in both renderers.
 // Each part has a 16-byte name, vertex/index/stream counts, uint16 triangle
@@ -35,10 +40,10 @@ function unpack(bytes) {
   return parts
 }
 
-const parts = unpack(packed)
+const parts = new Map([...unpack(packed), ...unpack(packedHair)])
 const loader = new T.TextureLoader()
 const textures = {}
-await Promise.all(Object.entries({ male, female, eye, browArch, browStraight, lashes, short, long, braid, bun })
+await Promise.all(Object.entries({ male, female, eye, browArch, browStraight, lashes, short, long, braid, bun, afro, bobbed, cropped, swept })
   .map(async ([name, url]) => {
     const map = await loader.loadAsync(url)
     map.colorSpace = T.SRGBColorSpace
@@ -51,23 +56,24 @@ const clamp = (v, a, b) => (v < a ? a : v > b ? b : v)
 const smoothstep = (x, a, b) => T.MathUtils.smoothstep(x, a, b)
 
 const HAT_FIT = hat => (hat === 'hood' || hat === 'straw' || hat === 'felt' || hat === 'circlet' ? hat : 'none')
+// Modelled hair: mesh, texture and how much to brighten its strands.
 const PACKED_HAIR = {
-  short: ['short02', 7],
-  long: ['long01', 20],
-  braid: ['braid01', 72],
-  bun: ['ponytail01', 9],
+  short: ['short02', 'short', 7],
+  parted: ['short03', 'swept', 8],
+  quiff: ['short01', 'cropped', 42],
+  curly: ['afro01', 'afro', 150],
+  bob: ['bob02', 'bobbed', 1.1],
+  waves: ['long01', 'long', 20],
+  long: ['long01', 'long', 20],
+  halfup: ['long01', 'long', 20],
+  braid: ['braid01', 'braid', 72],
+  bun: ['ponytail01', 'bun', 9],
 }
 const PROCEDURAL_HAIR = {
-  parted: ['long', 18],
-  quiff: ['short', 7.5],
-  curly: ['short', 7.5],
-  bob: ['long', 19],
-  waves: ['long', 20],
   twinbraids: ['braid', 70],
   ponytail: ['bun', 9.5],
-  halfup: ['long', 20],
 }
-const DYNAMIC_STYLES = new Set(['curly', 'bob', 'waves', 'long', 'braid', 'twinbraids', 'ponytail', 'halfup'])
+const DYNAMIC_STYLES = new Set(['waves', 'long', 'braid', 'twinbraids', 'ponytail', 'halfup'])
 
 // Fit any hairstyle cleanly under hoods, straw/felt hats, and circlets.
 function fitHat(position, body, hat, style) {
@@ -263,163 +269,7 @@ function buildProceduralHair(style, body, hat) {
   const female = body === 'female'
   const hatLow = hat === 'straw' || hat === 'felt'
 
-  if (style === 'parted') {
-    // Sleek side-parted medium crown cap + temple frames + tapered nape.
-    b.addGrid(26, 11, (u, v) => {
-      const phi = (u - 0.5) * pi * 2
-      const partDip = 0.08 * exp(-(((phi + 0.38) / 0.28) ** 2))
-      const forehead = smoothstep(cos(phi), 0.35, 0.95)
-      const nape = smoothstep(-cos(phi), 0.15, 0.9)
-      const thetaBot = 0.44 * forehead - 0.78 * nape - 0.08 * (1 - forehead - nape) - partDip
-      const theta = T.MathUtils.lerp(pi * 0.495, thetaBot, v)
-      const off = 0.008 + 0.005 * smoothstep(v, 0.2, 0.85) * (1 - nape * 0.25)
-      return skullPoint(body, phi, theta, off, 0.01)
-    }, [0.36, 0.53, 0.38, 0.88], () => 0)
-
-    // Swept right forehead/temple lock from left part (-0.38) across to right temple/jaw.
-    b.addGrid(14, 7, (u, v) => {
-      const phi = T.MathUtils.lerp(-0.36, 1.48, u)
-      const arch = sin(u * pi)
-      const thetaTop = T.MathUtils.lerp(0.68, 0.22, u)
-      const thetaBot = 0.28 - 0.52 * u + 0.08 * arch
-      const theta = T.MathUtils.lerp(thetaTop, thetaBot, v)
-      const off = 0.011 + 0.007 * arch * (1 - abs(v - 0.4))
-      return skullPoint(body, phi, theta, off, 0.011)
-    }, [0.36, 0.53, 0.24, 0.88], () => 0)
-
-    // Sleek left temple lock framing the cheek/ear.
-    b.addGrid(8, 7, (u, v) => {
-      const phi = T.MathUtils.lerp(-0.42, -1.48, u)
-      const theta = T.MathUtils.lerp(0.45 - 0.14 * u, -0.45 - 0.2 * u, v)
-      return skullPoint(body, phi, theta, 0.01 + 0.006 * v, 0.012)
-    }, [0.09, 0.24, 0.24, 0.86], () => 0)
-  } else if (style === 'quiff') {
-    // Close tapered sides and nape.
-    b.addGrid(24, 9, (u, v) => {
-      const phi = (u - 0.5) * pi * 2
-      const front = smoothstep(cos(phi), 0.3, 0.9)
-      const back = smoothstep(-cos(phi), 0.2, 0.9)
-      const thetaBot = 0.46 * front - 0.36 * back + 0.14 * (1 - front - back)
-      const theta = T.MathUtils.lerp(pi * 0.495, thetaBot, v)
-      const off = 0.005 + 0.005 * (1 - v)
-      return skullPoint(body, phi, theta, off, 0)
-    }, [0.34, 0.78, 0.56, 0.86], () => 0)
-
-    // Sculpted swept-up quiff crest at front/crown (flattened when tucked under a hood).
-    const quiffScale = hat === 'hood' ? 0.16 : 1
-    for (const [phiA, phiB, lift, skew] of [[-0.58, 0.58, 0.044 * quiffScale, 0.008 * quiffScale], [-0.44, 0.48, 0.056 * quiffScale, 0.014 * quiffScale]]) {
-      b.addGrid(12, 10, (u, v) => {
-        const phi = T.MathUtils.lerp(phiA, phiB, u)
-        const across = sin(u * pi)
-        const theta = T.MathUtils.lerp(0.4, 1.38, v)
-        const p = skullPoint(body, phi, theta, 0.008)
-        const crest = sin(clamp(v * 1.15, 0, 1) * pi) * across
-        p[0] += crest * skew
-        p[1] += crest * lift * (1.05 - 0.25 * v)
-        p[2] -= crest * 0.022 * quiffScale * (1 - v * 0.85)
-        return p
-      }, [0.36, 0.76, 0.63, 0.87], () => 0)
-    }
-  } else if (style === 'curly') {
-    // Full base cap.
-    b.addGrid(22, 9, (u, v) => {
-      const phi = (u - 0.5) * pi * 2
-      const front = smoothstep(cos(phi), 0.35, 0.95)
-      const back = smoothstep(-cos(phi), 0.2, 0.9)
-      const thetaBot = 0.45 * front - 0.52 * back - 0.1 * (1 - front - back)
-      const theta = T.MathUtils.lerp(pi * 0.495, thetaBot, v)
-      return skullPoint(body, phi, theta, 0.013 + 0.004 * sin(phi * 5) * v, 0.012)
-    }, [0.35, 0.77, 0.58, 0.87], () => 0)
-
-    // Layered 3D curl ringlets over crown, temples, and nape.
-    const rings = [
-      { count: 7, theta: 0.98, len: 0.065, rad: 0.022, flex: 0.15 },
-      { count: 10, theta: 0.52, len: 0.095, rad: 0.021, flex: 0.25 },
-      { count: 9, theta: 0.05, len: 0.105, rad: 0.019, flex: 0.45 },
-    ]
-    rings.forEach((ring, rIdx) => {
-      for (let k = 0; k < ring.count; k++) {
-        const a = ((k + 0.5) / ring.count) * pi * 2 - pi
-        if (abs(a) < 0.62 && ring.theta < 0.75) continue // keep face clear
-        const p0 = skullPoint(body, a, ring.theta, 0.011, 0.014)
-        const pts = []
-        for (let s = 0; s <= 4; s++) {
-          const t = s / 4
-          const th = ring.theta - t * (ring.len / 0.11)
-          const spiral = a + 0.18 * sin(t * pi * 2.2 + k + rIdx)
-          const q = skullPoint(body, spiral, th, 0.017 + 0.009 * sin(t * pi) + 0.005 * sin(t * 9), 0.015)
-          q[1] -= t * 0.022 * (1 - ring.theta * 0.5)
-          pts.push(q)
-        }
-        b.addTube(
-          pts,
-          t => ring.rad * (0.68 + 0.35 * sin(t * pi) + 0.12 * cos(t * 14)),
-          2, 8, 6, [0.26, 0.68, 0.23, 0.43],
-          t => ring.flex * t, 0,
-        )
-      }
-    })
-  } else if (style === 'bob') {
-    // Sleek parted crown cap.
-    b.addGrid(24, 8, (u, v) => {
-      const phi = (u - 0.5) * pi * 2
-      const forehead = smoothstep(cos(phi), 0.4, 0.95)
-      const thetaBot = 0.46 * forehead + 0.1 * (1 - forehead)
-      const theta = T.MathUtils.lerp(pi * 0.495, thetaBot, v)
-      return skullPoint(body, phi, theta, 0.009, 0.008)
-    }, [0.36, 0.53, 0.72, 0.91], () => 0)
-
-    // Chin/neck-length inward-curving layered bob curtain (two staggered layers).
-    for (const [radBoost, len, uRange] of [[0.012, 0.185, [0.35, 0.53]], [0.006, 0.17, [0.08, 0.24]]]) {
-      b.addGrid(22, 12, (u, v) => {
-        const phi = T.MathUtils.lerp(0.68, pi * 2 - 0.68, u)
-        const top = skullPoint(body, phi, 0.22 - 0.1 * smoothstep(abs(phi - pi), 0, 1.5), 0.01 + radBoost * 0.4, 0.014)
-        const sideFactor = abs(sin(phi))
-        const backFactor = smoothstep(-cos(phi), -0.2, 0.9)
-        const swell = sin(v * pi * 0.82) * (0.018 + radBoost)
-        const tuckIn = smoothstep(v, 0.58, 1.0) * (0.02 + 0.008 * sideFactor)
-        const r = hypot(top[0], top[2]) + swell - tuckIn
-        const ang = Math.atan2(top[0], top[2])
-        const drop = v * (len + 0.022 * backFactor)
-        return [
-          sin(ang) * r,
-          top[1] - drop,
-          cos(ang) * r - 0.008 * smoothstep(v, 0.5, 1) * sideFactor,
-        ]
-      }, [uRange[0], uRange[1], 0.05, 0.85], (_u, v) => smoothstep(v, 0.35, 1.0) * 0.75)
-    }
-  } else if (style === 'waves') {
-    // Softly parted crown cap.
-    b.addGrid(24, 8, (u, v) => {
-      const phi = (u - 0.5) * pi * 2
-      const forehead = smoothstep(cos(phi), 0.4, 0.95)
-      const thetaBot = 0.45 * forehead + 0.08 * (1 - forehead)
-      const theta = T.MathUtils.lerp(pi * 0.495, thetaBot, v)
-      return skullPoint(body, phi, theta, 0.01, 0.01)
-    }, [0.36, 0.53, 0.72, 0.91], () => 0)
-
-    // Left & right split flowing wavy curtains meeting at back (allows clean over-shoulder parting).
-    for (const s of [-1, 1]) {
-      for (const [radBoost, len, uRange, phase] of [[0.012, 0.46, [0.35, 0.53], 0], [0.005, 0.44, [0.08, 0.24], 1.3]]) {
-        b.addGrid(12, 16, (u, v) => {
-          const phi = s * T.MathUtils.lerp(0.68, pi, u)
-          const top = skullPoint(body, phi, 0.16, 0.012 + radBoost * 0.4, 0.015)
-          const frontSide = smoothstep(cos(phi), -0.1, 0.75)
-          const backSide = smoothstep(-cos(phi), -0.1, 0.9)
-          const sh = exp(-(((v - 0.52) / 0.24) ** 2))
-          const waveX = sin(v * 10.5 + u * 4 + phase) * (0.01 + 0.012 * v)
-          const waveZ = cos(v * 9.5 + u * 3 + phase) * (0.012 + 0.014 * v)
-          const xOut = s * (0.032 * sh * (1 - backSide * 0.45) + 0.03 * v * (1 - backSide * 0.6))
-          const zBack = backSide * (0.038 * v + 0.025 * sh) - frontSide * 0.022 * v
-          return [
-            top[0] + xOut + waveX,
-            top[1] - v * (len - 0.06 * frontSide),
-            top[2] + zBack + waveZ,
-          ]
-        }, [uRange[0], uRange[1], 0.04, 0.85], (_u, v) => smoothstep(v, 0.2, 0.92), () => s, 3)
-      }
-    }
-  } else if (style === 'twinbraids') {
+  if (style === 'twinbraids') {
     // Center-parted scalp cap sweeping smoothly behind the temples/ears into the braid roots.
     b.addGrid(26, 10, (u, v) => {
       const phi = (u - 0.5) * pi * 2
@@ -459,8 +309,9 @@ function buildProceduralHair(style, body, hat) {
       b.addGrid(12, 10, (u, v) => {
         const phi = s * T.MathUtils.lerp(0.02, pi, u)
         const forehead = smoothstep(cos(phi), 0.35, 0.95)
-        const nape = smoothstep(-cos(phi), 0.2, 0.9)
-        const thetaBot = 0.46 * forehead - 0.45 * nape + 0.08 * (1 - forehead - nape)
+        // The hairline drops in front of the ear, then sweeps down behind it.
+        const nape = smoothstep(-cos(phi), 0.02, 0.5)
+        const thetaBot = 0.44 * forehead - 0.5 * nape * (1 - forehead) + 0.02 * (1 - forehead) * (1 - nape)
         const theta = T.MathUtils.lerp(pi * 0.48, thetaBot, v)
         const p = skullPoint(body, phi, theta, 0.008, 0.004)
         const gather = smoothstep(-cos(phi), 0.35, 0.98) * smoothstep(theta, -0.35, 0.4)
@@ -469,7 +320,7 @@ function buildProceduralHair(style, body, hat) {
           T.MathUtils.lerp(p[1], tieY, gather * 0.55),
           T.MathUtils.lerp(p[2], tieZ, gather * 0.45),
         ]
-      }, s < 0 ? [0.09, 0.45, 0.35, 0.8] : [0.55, 0.91, 0.35, 0.8], () => 0)
+      }, s < 0 ? [0.15, 0.32, 0.63, 0.79] : [0.65, 0.85, 0.63, 0.73], () => 0)
     }
     // Hair tie band.
     b.addTube(
@@ -492,48 +343,48 @@ function buildProceduralHair(style, body, hat) {
         return [x, y, z]
       }, [uLock[0], uLock[1], 0.05, 0.45], (_u, v) => smoothstep(v, 0.04, 0.9), () => 0, 2)
     }
-  } else if (style === 'halfup') {
-    const tieY = hatLow ? 0.12 : 0.145
-    const tieZ = hatLow ? 0.104 : 0.108
-    // Swept-back upper half-up crown.
-    b.addGrid(22, 8, (u, v) => {
-      const phi = (u - 0.5) * pi * 2
-      const forehead = smoothstep(cos(phi), 0.35, 0.95)
-      const thetaBot = 0.46 * forehead + 0.12 * (1 - forehead)
-      const theta = T.MathUtils.lerp(pi * 0.495, thetaBot, v)
-      const p = skullPoint(body, phi, theta, 0.009, 0.006)
-      const pull = smoothstep(-cos(phi), 0.45, 0.98) * smoothstep(v, 0.45, 1)
-      return [T.MathUtils.lerp(p[0], 0, pull * 0.8), T.MathUtils.lerp(p[1], tieY, pull * 0.5), T.MathUtils.lerp(p[2], tieZ, pull * 0.4)]
-    }, [0.36, 0.53, 0.72, 0.91], () => 0)
-
-    // Gathered half-tail over loose flowing locks.
-    b.addGrid(8, 10, (u, v) => {
-      const across = u - 0.5
-      const w = 0.036 + 0.064 * smoothstep(v, 0.05, 0.75)
-      return [
-        across * w,
-        tieY - 0.28 * (v ** 1.15),
-        tieZ + 0.015 + 0.055 * sin(v * pi * 0.75),
-      ]
-    }, [0.36, 0.53, 0.1, 0.85], (_u, v) => smoothstep(v, 0.06, 0.92), () => 0, 2)
-
-    // Loose split lower back/side curtains.
-    for (const s of [-1, 1]) {
-      b.addGrid(12, 14, (u, v) => {
-        const phi = s * T.MathUtils.lerp(0.72, pi, u)
-        const top = skullPoint(body, phi, 0.14, 0.009, 0.014)
-        const backSide = smoothstep(-cos(phi), -0.1, 0.9)
-        const sh = exp(-(((v - 0.52) / 0.24) ** 2))
-        return [
-          top[0] + s * (0.028 * sh * (1 - backSide * 0.5) + 0.022 * v * (1 - backSide * 0.6)) + sin(v * 7 + u * 3) * 0.008 * v,
-          top[1] - v * 0.42,
-          top[2] + backSide * (0.034 * v + 0.02 * sh),
-        ]
-      }, [0.08, 0.24, 0.05, 0.85], (_u, v) => smoothstep(v, 0.2, 0.94), () => s, 3)
-    }
   }
 
   return b.finish()
+}
+
+// Procedural styles are fitted to an idealized skull. Push them out wherever the
+// actual scalp is larger, so no bare patches show through.
+function clearScalp(position, face) {
+  const skull = face.attributes.position, index = face.index
+  const center = new T.Vector3(0, 0.12, 0), ray = new T.Ray(center.clone())
+  const p = new T.Vector3(), hit = new T.Vector3()
+  // Sort the skull's triangles by direction so each hair point tests only a few.
+  const COLS = 24, ROWS = 12
+  const cell = (v) => {
+    const col = Math.floor(((Math.atan2(v.x, v.z) / (2 * pi)) + 0.5) * COLS) % COLS
+    return min(ROWS - 1, Math.floor((v.y / v.length() + 1) / 2 * ROWS)) * COLS + col
+  }
+  const cells = Array.from({ length: COLS * ROWS }, () => [])
+  const around = new T.Vector3()
+  for (let j = 0; j < index.count; j += 3) {
+    const corners = [0, 1, 2].map((k) => new T.Vector3().fromBufferAttribute(skull, index.getX(j + k)))
+    const near = new Set()
+    for (let a = 0; a <= 3; a++)
+      for (let b = 0; a + b <= 3; b++) {
+        around.set(0, 0, 0).addScaledVector(corners[0], a / 3).addScaledVector(corners[1], b / 3)
+          .addScaledVector(corners[2], (3 - a - b) / 3).sub(center)
+        near.add(cell(around))
+      }
+    for (const c of near) cells[c].push(corners)
+  }
+  for (let i = 0; i < position.count; i++) {
+    p.fromBufferAttribute(position, i).sub(center)
+    const reach = p.length()
+    if (p.y < -0.05 || reach > 0.17 || reach < 1e-4) continue
+    ray.direction.copy(p).divideScalar(reach)
+    let far = 0
+    for (const corners of cells[cell(p)])
+      if (ray.intersectTriangle(...corners, false, hit)) far = max(far, hit.distanceTo(center))
+    // Ears stand well proud of the skull; hair passes over them already.
+    if (far && far < reach + 0.03 && reach < far + 0.007) p.setLength(far + 0.007)
+    position.setXYZ(i, center.x + p.x, center.y + p.y, center.z + p.z)
+  }
 }
 
 // Compute per-vertex deformation metadata once per base geometry.
@@ -551,7 +402,7 @@ function buildDeformMeta(geometry, style, hat) {
       f = rawFlex[i]
       s = rawSide[i]
       p = rawPart[i]
-    } else if (style === 'long') {
+    } else if (style === 'long' || style === 'waves' || style === 'halfup') {
       f = smoothstep(-y, -0.05, 0.25)
       p = 0
     } else if (style === 'braid') {
@@ -580,17 +431,47 @@ function buildDeformMeta(geometry, style, hat) {
   }
 }
 
+// Loose waves: long hair swings from side to side more and more toward the ends.
+function wave(position) {
+  for (let i = 0; i < position.count; i++) {
+    const x = position.getX(i), y = position.getY(i), z = position.getZ(i)
+    const loose = smoothstep(-y, -0.13, 0.06), turn = Math.atan2(x, z)
+    const swing = 0.011 * loose * sin(y * 88 + turn * 2.6), fuller = 1 + 0.1 * loose
+    position.setXYZ(i, x * fuller + swing * cos(turn), y, z + swing * sin(turn) * (z > 0 ? 1 : 0.3) + (z > 0 ? 0.008 * loose * (0.5 + 0.5 * sin(y * 88 + turn * 2.6)) : 0))
+  }
+}
+
+// Lift the fringe above the eyes.
+function trimFringe(position) {
+  for (let i = 0; i < position.count; i++) {
+    const x = position.getX(i), y = position.getY(i), z = position.getZ(i)
+    const over = smoothstep(-z, 0.055, 0.08) * (1 - smoothstep(abs(x), 0.052, 0.068))
+    if (y < 0.155) position.setY(i, y + (0.155 - y) * 0.72 * over)
+  }
+}
+
+// Half up: the front locks are drawn behind the ears and tied at the crown.
+function sweepBack(position) {
+  for (let i = 0; i < position.count; i++) {
+    const x = position.getX(i), y = position.getY(i), z = position.getZ(i)
+    const low = smoothstep(-y, -0.16, -0.06), front = smoothstep(-z, -0.03, 0.06)
+    const tie = exp(-(((y - 0.13) / 0.035) ** 2)) * smoothstep(z, 0.03, 0.09)
+    position.setXYZ(i, x * (1 - 0.16 * tie), y, z + low * front * (0.05 - z * 0.75) - 0.012 * tie)
+  }
+}
+
 const geometries = new Map()
 function surface(name, look) {
   const isHair = name !== 'face' && name !== 'high-poly' && !name.startsWith('eyebrow') && !name.startsWith('eyelashes')
   const shape = name === 'face' ? look.face : 'natural'
   const hatFit = isHair ? HAT_FIT(look.hat) : 'none'
-  const key = [name, look.body, shape, hatFit].join('/')
+  const key = [name, look.body, shape, hatFit, isHair ? look.hair : ''].join('/')
   if (geometries.has(key)) return geometries.get(key)
 
   let geometry
   if (PROCEDURAL_HAIR[name]) {
     geometry = buildProceduralHair(name, look.body, look.hat)
+    clearScalp(geometry.attributes.position, surface('face', { ...look, face: 'natural' }))
     fitHat(geometry.attributes.position, look.body, look.hat, name)
     geometry.computeVertexNormals()
     geometry.userData.deform = buildDeformMeta(geometry, name, look.hat)
@@ -600,8 +481,11 @@ function surface(name, look) {
     const decode = stream => new T.BufferAttribute(Float32Array.from(stream, n => n / 50000), 3)
     const position = decode(xyz[start])
     if (isHair) {
-      const style = Object.keys(PACKED_HAIR).find(k => PACKED_HAIR[k][0] === name)
-      fitHat(position, look.body, look.hat, style)
+      if (look.hair === 'waves') wave(position)
+      if (look.hair === 'halfup') sweepBack(position)
+      if (look.hair === 'bob' || look.hair === 'parted') trimFringe(position)
+      fitHat(position, look.body, look.hat, look.hair)
+      clearScalp(position, surface('face', { ...look, face: 'natural' }))
     }
     if (shape !== 'natural') {
       // Keep eye sockets, brow attachments and the neck seam in place.
@@ -626,8 +510,7 @@ function surface(name, look) {
       geometry.morphAttributes.position = [decode(xyz[start + 1])]
     }
     if (isHair) {
-      const style = Object.keys(PACKED_HAIR).find(k => PACKED_HAIR[k][0] === name)
-      geometry.userData.deform = buildDeformMeta(geometry, style, look.hat)
+      geometry.userData.deform = buildDeformMeta(geometry, look.hair, look.hat)
     }
   }
   geometries.set(key, geometry)
@@ -651,7 +534,7 @@ function createHairUpdater(geometry, style) {
   if (!meta) return () => {}
   const pos = geometry.attributes.position
   const { idx, bx, by, bz, flex, side, part } = meta
-  const isLongSingle = style === 'long' || style === 'braid' || style === 'ponytail'
+  const isLongSingle = style === 'long' || style === 'waves' || style === 'halfup' || style === 'braid' || style === 'ponytail'
   const isCurlyOrBob = style === 'curly' || style === 'bob'
 
   return function updateHair(state = {}) {
@@ -748,8 +631,9 @@ function createHairUpdater(geometry, style) {
           // Split waves/halfup curtains: part smoothly over both left & right shoulders.
           const shTarget = s * 0.128
           x = T.MathUtils.lerp(x, shTarget, 0.68 * w * seatSweep)
-          z -= 0.23 * w * seatSweep
-          y += 0.078 * w * seatSweep
+          // Come to rest on the chest; locks already in front stay where they hang.
+          z = T.MathUtils.lerp(z, min(z, -0.125), w * seatSweep)
+          y += 0.02 * w * seatSweep
         }
       }
 
@@ -817,6 +701,13 @@ function eyes(look) {
   return material
 }
 
+/** Bare skin for the neck, or for the hands with their own map. */
+export function skinMaterial(look, map) {
+  const material = skin({ ...look, beard: 'none' })
+  if (map) material.map = map
+  return material
+}
+
 function skin(look) {
   const tint = new T.Color(SKIN_TONES[look.skin])
   const reference = new T.Color(look.body === 'male' ? '#e1a787' : '#daaf96')
@@ -873,7 +764,7 @@ export function addPortrait(head, look, materials) {
   const packed = PACKED_HAIR[look.hair]
   const proc = PROCEDURAL_HAIR[look.hair]
   if (packed) {
-    const hairMesh = add(packed[0], fibers(textures[look.hair], look.hairColor, packed[1]), true)
+    const hairMesh = add(packed[0], fibers(textures[packed[1]], look.hairColor, packed[2]), true)
     updateHair = createHairUpdater(hairMesh.geometry, look.hair)
   } else if (proc) {
     const hairMesh = add(look.hair, fibers(textures[proc[0]], look.hairColor, proc[1]), true)

@@ -36,7 +36,7 @@ export function guests(scene, dance = false) {
         rand() // keep the shared world seed in step with the earlier figures
         const random = seeded(101 + i * 2 + k)
         const look = randomAvatar(random)
-        const person = traveler({ avatar: { ...look, body: k ? 'female' : 'male', cloak: 'none', hat: 'none' } })
+        const person = traveler({ crowd: true, avatar: { ...look, body: k ? 'female' : 'male', cloak: 'none', hat: 'none' } })
         person.root.position.z = s * 0.57
         if (s < 0) person.root.rotation.y = pi
         person.shadow.position.set(0, 0.03, s * 0.57)
@@ -68,7 +68,7 @@ export function guests(scene, dance = false) {
     ].entries()) {
       rand(), rand() // keep the shared world seed in step with the earlier figures
       const random = seeded(7 + i)
-      const person = traveler({ avatar: randomAvatar(random) })
+      const person = traveler({ crowd: true, avatar: randomAvatar(random) })
       scene.add(person.root, person.shadow)
       // Walk between two ends of a short path at a person's pace, stop for a
       // while at each end, glance around, then turn and walk back.

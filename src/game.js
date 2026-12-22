@@ -1397,6 +1397,14 @@ function press(code) {
 function angleDifference(to, from) {
   return Math.atan2(sin(to - from), cos(to - from))
 }
+// Human speeds in metres per second. The cave chase keeps its sprint, because
+// the creatures there are faster than a person really runs.
+function footSpeed(across, running) {
+  if (running && area.hunt) return 9.6
+  const [ahead, aside, behind] = running ? [5.5, 2.2, 2] : [1.8, 1.1, 1.2]
+  const turn = across / (Math.PI / 2)
+  return turn < 1 ? ahead + (aside - ahead) * turn : aside + (behind - aside) * (turn - 1)
+}
 function move(dt) {
   const inputFrozen = frozen() || area.hunt?.seized
   const wasAirborne = air,
@@ -1424,7 +1432,14 @@ function move(dt) {
     setPanorama(null)
   }
   const running = held.has('ShiftLeft') || held.has('ShiftRight') || hypot(stick.x, stick.y) > 0.86
-  const maxSpeed = sea.active ? 12 : swimming() ? 4 : running ? 9.6 : 4.85
+  const input = Math.atan2(side, forward)
+  const onFoot = !sea.active && !swimming()
+  const ownEyes = firstPerson && fpActive()
+  // Walking straight left or right steps sideways without turning the body.
+  const sidestep = onFoot && !ownEyes && !running && abs(side) > 2.5 * abs(forward)
+  // How far the body travels from where it faces: people are slower sideways and backward.
+  const across = ownEyes ? abs(input) : sidestep ? Math.PI / 2 : 0
+  const maxSpeed = sea.active ? 12 : swimming() ? 4 : footSpeed(across, running)
   const speed = moving ? maxSpeed * min(1, length) : 0
   currentSpeed = sea.active ? 0 : speed
   if ((moving || air || sea.active) && localEmote) {
@@ -1433,14 +1448,13 @@ function move(dt) {
   if (moving) {
     // Keep a held direction steady in world space as the camera catches up.
     // Recomputing it from the following camera every frame would steer in circles.
-    const input = Math.atan2(side, forward)
     const keyboardTurn = !stick.x && !stick.y && input !== previousInput
     if (previousInput === null || keyboardTurn) movementBasis = yaw
     previousInput = input
     const heading = movementBasis + input
     const dx = sin(heading)
     const dz = -cos(heading)
-    hero.root.rotation.y += angleDifference(-heading, hero.root.rotation.y) * (1 - Math.exp(-dt * 16))
+    hero.root.rotation.y += angleDifference(sidestep ? -movementBasis : -heading, hero.root.rotation.y) * (1 - Math.exp(-dt * 10))
     if (sea.active) sea.sail(dx * speed * dt, dz * speed * dt, dt)
     else walk(dx * speed * dt, dz * speed * dt)
     following = drag.id === null && elapsed >= manualUntil

@@ -1,5 +1,9 @@
-import { addPortrait } from './portrait.js'
+import { addPortrait, skinMaterial } from './portrait.js'
+import { computeFootKinematics, crouchAngles, gaitCycleAdvance, reachLeg } from './gait.js'
+import { jumpFrame, placeFoot, seatFrame, strideRate, swayFrame, travel } from './motion.js'
+import { fabric, figure, recorded } from './dress.js'
 import * as T from 'three'
+import { BIND_ARM, BONES, BUILD, band } from './figure.js'
 import { paint, rand, soft, halo, ribbed } from './art.js'
 import { SKIN_TONES, avatarFromTint, sanitizeAvatar } from './avatar.js'
 
@@ -48,13 +52,13 @@ const FRAMES = {
   male: {
     scale: 1,
     hipW: 0.096,
-    shoulderW: 0.19,
+    shoulderW: BUILD.male.shoulderW,
     chestX: 1.18,
     chestZ: 0.74,
     torso: [[0.13, -0.08], [0.135, 0], [0.147, 0.1], [0.166, 0.22], [0.175, 0.31], [0.165, 0.37], [0.118, 0.43], [0.058, 0.46], [0.001, 0.465]],
     pelvis: [[0.001, -0.14], [0.08, -0.135], [0.134, -0.09], [0.15, -0.02], [0.14, 0.04], [0.13, 0.07]],
-    thigh: [0.08, 0.06],
-    calf: [0.057, 0.036],
+    thigh: [0.112, 0.084],
+    calf: [0.06, 0.04],
     upperArm: [0.05, 0.039],
     forearm: [0.041, 0.029],
     neck: 0.054,
@@ -64,13 +68,13 @@ const FRAMES = {
   female: {
     scale: 0.955,
     hipW: 0.1,
-    shoulderW: 0.168,
+    shoulderW: BUILD.female.shoulderW,
     chestX: 1.13,
     chestZ: 0.74,
     torso: [[0.14, -0.08], [0.122, 0], [0.118, 0.1], [0.138, 0.22], [0.146, 0.31], [0.138, 0.37], [0.1, 0.43], [0.05, 0.455], [0.001, 0.46]],
     pelvis: [[0.001, -0.14], [0.09, -0.135], [0.15, -0.09], [0.168, -0.02], [0.155, 0.04], [0.14, 0.07]],
-    thigh: [0.083, 0.057],
-    calf: [0.053, 0.032],
+    thigh: [0.112, 0.08],
+    calf: [0.057, 0.036],
     upperArm: [0.041, 0.032],
     forearm: [0.034, 0.025],
     neck: 0.046,
@@ -82,13 +86,20 @@ const HIP_HEIGHT = 0.94
 const HIP_JOINT = -0.06
 
 function sidePose() {
-  return { hipX: 0, hipY: 0, hipZ: 0, kneeX: 0, ankleX: 0, shX: 0, shY: 0, shZ: 0, elX: 0, elY: 0, wrX: 0 }
+  return {
+    hipX: 0, hipY: 0, hipZ: 0,
+    kneeX: 0, ankleX: 0, ankleY: 0, ankleZ: 0,
+    shX: 0, shY: 0, shZ: 0,
+    elX: 0, elY: 0,
+    wrX: 0, wrY: 0, wrZ: 0,
+    fingerCurl: 0,
+  }
 }
 function newPose() {
   return {
-    bodyY: 0, bodyX: 0, bodyPitch: 0, bodyRoll: 0,
+    bodyY: 0, bodyX: 0, bodyZ: 0, bodyPitch: 0, bodyRoll: 0,
     pelvisX: 0, pelvisY: 0, pelvisZ: 0,
-    spineX: 0, spineY: 0, spineZ: 0, chestX: 0,
+    spineX: 0, spineY: 0, spineZ: 0, chestX: 0, chestY: 0, chestZ: 0,
     neckX: 0, headX: 0, headY: 0, headZ: 0,
     r: sidePose(), l: sidePose(),
   }
@@ -107,6 +118,28 @@ function blendPose(out, target, w) {
   }
   return out
 }
+
+// Resting arms, solved so the left palm lies on the thigh and the right hand
+// steadies the lantern: shoulder XYZ, elbow XY, wrist XYZ.
+const REST = {
+  male: {
+    bench: [[0.137, -0.541, -0.121, 0.816, -0.212, 0.275, -1.137, -0.5], [-0.077, 0.403, 0.113, 2.13, 0.041, -0.55, -0.099, 0.422]],
+    cushion: [[-0.239, 0.206, -0.109, 1.643, -0.63, 0.616, -1.5, -0.484], [-0.13, 0.29, 0.398, 0.653, -0.246, 0.664, -0.383, -0.033]],
+    sit: [[0.412, 0.26, -0.107, 0.708, -0.559, 0.505, -1.358, -0.499], [-0.124, -0.262, 0.802, 1.111, 0.349, 0.556, -0.769, 0.071]],
+  },
+  female: {
+    bench: [[0.166, -0.343, -0.11, 0.723, -0.299, 0.331, -1.152, -0.5], [-0.12, 0.183, 0.106, 2.11, 0.121, -0.55, -0.114, 0.284]],
+    cushion: [[-0.247, 0.135, -0.15, 1.641, -0.489, 0.602, -1.5, -0.46], [0.08, 0.081, 0.386, 0.385, -0.081, 0.814, -0.358, -0.137]],
+    sit: [[0.363, -0.127, -0.105, 0.698, 0.001, 0.545, -1.428, -0.357], [-0.028, -0.196, 0.762, 0.807, 0.331, 0.732, -0.751, 0.034]],
+  },
+}
+// Heights of each seat and of the floor before it, and where the feet go.
+const SEATS = {
+  bench: { top: 0.495, floor: 0, feet: [0.43, 0.38], stand: 0.4, splay: 0.05 },
+  cushion: { top: 0.49, floor: 0.25, feet: [0.6, 0.52], stand: 0.56, splay: 0.1 },
+}
+const UP = new T.Vector3(0, 1, 0)
+const SIT_TIME = 1.35, RISE_TIME = 1.1
 
 function drawEmblem(c, kind, cx, cy, r, ink) {
   c.save()
@@ -202,22 +235,39 @@ function pushCapsule(v, ax, ay, az, bx, by, bz, rA, rB, preferUp, weight) {
   }
 }
 
-function skirt(parent, material, { yTop, length, rTop, rBot, sx, sz, follow, flare, isGown = false, wornWithGown = false }) {
+function skirt(parent, material, shape, { yTop, length, rTop, rBot, sx, sz, follow, flare, isGown = false, wornWithGown = false }) {
   const heightSegs = isGown ? 14 : length > 0.25 ? 10 : 6
-  const geometry = new T.CylinderGeometry(rTop, rBot, length, 28, heightSegs, true)
+  const geometry = new T.CylinderGeometry(rTop, rBot, length, shape.crowd ? 28 : 48, heightSegs, true)
   geometry.translate(0, yTop - length / 2, 0)
   geometry.scale(sx, 1, sz)
+  // Start from the fitted waist, clear the hips, then fall in soft folds.
+  const cut = geometry.attributes.position
+  for (let i = 0; i < cut.count; i++) {
+    const x = cut.getX(i), y = cut.getY(i), z = cut.getZ(i), r = Math.hypot(x, z), a = atan2(x, -z)
+    const h = (yTop - y) / length
+    const body = shape.surface(max(HIP_HEIGHT + y, 0.82), a, true) + (wornWithGown ? 0.016 : 0.008)
+    const drape = smooth(h * 2.2) * h
+    const fold = 1 + (isGown ? 0.075 : 0.05) * drape * sin(a * (isGown ? 11 : 9) + 0.8 * sin(a * 2))
+    const out = (body + (max(r, body) - body) * smooth(h * 1.5)) * fold
+    cut.setXYZ(i, sin(a) * out, y, -cos(a) * out)
+  }
   const base = geometry.attributes.position.array.slice()
   const mesh = new T.Mesh(geometry, material)
   parent.add(mesh)
   mesh.frustumCulled = false
   const vPos = new T.Vector3()
   const vSeat = new T.Vector3()
+  const vLap = new T.Vector3()
+  const vLeft = new T.Vector3()
+  const turnR = new T.Matrix4()
+  const turnL = new T.Matrix4()
+  const turn = new T.Euler(0, 0, 0, 'XZY')
+  const short = !isGown && !wornWithGown
 
   function update(state) {
     const {
       pose, F, trail, t, spread, strideSpread,
-      benchW, cushionW, sitW, rKnee, rAnkle, lKnee, lAnkle,
+      benchW, cushionW, sitW, rKnee, rAnkle, rHeel, lKnee, lAnkle, lHeel,
     } = state
     const hipR = pose.r.hipX
     const hipL = pose.l.hipX
@@ -230,6 +280,10 @@ function skirt(parent, material, { yTop, length, rTop, rBot, sx, sz, follow, fla
     const cushionFloorP = 0.25 / F.scale - (HIP_HEIGHT + pose.bodyY)
     const sitFloorP = 0.015 / F.scale - (HIP_HEIGHT + pose.bodyY)
     const lapD = 0.43
+    if (short && seatedTotal > 0.001) {
+      turnR.makeRotationFromEuler(turn.set(pose.r.hipX, pose.r.hipY * 0.3, pose.r.hipZ * 0.3))
+      turnL.makeRotationFromEuler(turn.set(pose.l.hipX, pose.l.hipY * 0.3, pose.l.hipZ * 0.3))
+    }
 
     const pos = geometry.attributes.position
     const arr = pos.array
@@ -253,7 +307,27 @@ function skirt(parent, material, { yTop, length, rTop, rBot, sx, sz, follow, fla
         (dy * sa + z0 * ca) * f * zStride + trail * h * h,
       )
 
-      if (seatedTotal > 0.001) {
+      if (short && seatedTotal > 0.001) {
+        // A tunic is carried by the thighs: the front lies over the lap and
+        // falls between the knees, while the back gathers on the seat.
+        const top = smooth((-z0 / rBase - 0.1) / 0.6)
+        const carry = smooth(d / 0.09)
+        const along = dy + (-0.115 - 0.95 * d - dy) * top
+        const above = z0 + (-F.thigh[0] - 0.018 + 0.02 * h - z0) * top
+        const out = 1 - 0.06 * top
+        vLap.set(x0 * out - rHipX, along, above).applyMatrix4(turnR)
+        vLap.x += rHipX
+        vLeft.set(x0 * out - lHipX, along, above).applyMatrix4(turnL)
+        vLeft.x += lHipX
+        vLap.lerp(vLeft, 1 - smooth(wR))
+        vLap.y += HIP_JOINT - 0.03 * h * (1 - abs(2 * wR - 1)) - (0.055 * cushionW + 0.05 * sitW) * h
+        vLap.set(x0 + (vLap.x - x0) * carry, y0 + (vLap.y - y0) * carry, z0 + (vLap.z - z0) * carry)
+        const seatY = (benchW * benchTopP + cushionW * cushionTopP + sitW * sitFloorP) / seatedTotal + 0.008
+        vSeat.set(x0 * (1 + 0.16 * h), max(y0, seatY), z0 + 0.03 * h)
+        vSeat.lerp(vLap, frontW)
+        vSeat.y = max(vSeat.y, seatY)
+        vPos.lerp(vSeat, seatedTotal)
+      } else if (seatedTotal > 0.001) {
         let qx = 0, qy = 0, qz = 0
         const dirX = x0 / rBase
 
@@ -314,10 +388,16 @@ function skirt(parent, material, { yTop, length, rTop, rBot, sx, sz, follow, fla
       const colW = smooth(h * 20)
       if (colW > 0.01) {
         const preferUp = seatedTotal > 0.25 && frontW > 0.25
+        if (short) pushCapsule(vPos, 0.05, -0.05, 0.01, -0.05, -0.05, 0.01, 0.108, 0.108, false, colW * (1 - benchW))
         pushCapsule(vPos, rHipX, HIP_JOINT, 0, rKnee.x, rKnee.y, rKnee.z, F.thigh[0] + pad, F.thigh[1] + pad, preferUp, colW)
         pushCapsule(vPos, lHipX, HIP_JOINT, 0, lKnee.x, lKnee.y, lKnee.z, F.thigh[0] + pad, F.thigh[1] + pad, preferUp, colW)
         pushCapsule(vPos, rKnee.x, rKnee.y, rKnee.z, rAnkle.x, rAnkle.y, rAnkle.z, F.calf[0] + pad, F.calf[1] * 1.15 + pad, false, colW)
         pushCapsule(vPos, lKnee.x, lKnee.y, lKnee.z, lAnkle.x, lAnkle.y, lAnkle.z, F.calf[0] + pad, F.calf[1] * 1.15 + pad, false, colW)
+        if (isGown && seatedTotal < 0.5) {
+          const heelW = colW * (1 - seatedTotal)
+          pushCapsule(vPos, rAnkle.x, rAnkle.y, rAnkle.z, rHeel.x, rHeel.y, rHeel.z, F.calf[1] * 1.15 + pad, 0.058 + pad, false, heelW)
+          pushCapsule(vPos, lAnkle.x, lAnkle.y, lAnkle.z, lHeel.x, lHeel.y, lHeel.z, F.calf[1] * 1.15 + pad, 0.058 + pad, false, heelW)
+        }
       }
 
       // Re-enforce seat / backrest / floor constraints after capsule push-out.
@@ -343,6 +423,9 @@ function skirt(parent, material, { yTop, length, rTop, rBot, sx, sz, follow, fla
   return { mesh, geometry, update }
 }
 
+// The cloak is gathered over the top of the shoulders.
+const cloakRise = (v) => 0.066 * max(0, 1 - v * 5)
+
 export function traveler(options = {}) {
   const geometries = []
   const materials = []
@@ -367,10 +450,7 @@ export function traveler(options = {}) {
   const skinHex = SKIN_TONES[look.skin]
   const skin = mat(skinHex, { roughness: 0.7 })
   const top = mat(look.topColor, { map: weave })
-  const lowerMat = mat(look.lowerColor, { map: weave })
-  const boots = mat(look.boots, { roughness: 0.55 })
   const trim = mat(look.trim, { roughness: 0.4, metalness: 0.25 })
-  const leather = mat('#4a2a20', { roughness: 0.6 })
   const cloth = (hex) => mat(hex, { side: T.DoubleSide, map: weave })
 
   function mesh(parent, geometry, material, x = 0, y = 0, z = 0) {
@@ -408,6 +488,7 @@ export function traveler(options = {}) {
   }
 
   // Skeleton
+  const shape = figure(look.body, options.crowd)
   const root = new T.Group()
   const model = pivot(root, 0, 0, 0)
   model.scale.setScalar(F.scale)
@@ -423,96 +504,94 @@ export function traveler(options = {}) {
     hip.rotation.order = 'XZY'
     const knee = pivot(hip, 0, -0.42, 0)
     const ankle = pivot(knee, 0, -0.4, 0)
-    const shoulder = pivot(chest, s * F.shoulderW, 0.13, 0.005)
+    const shoulder = pivot(chest, s * F.shoulderW, 0.115, 0.005)
     const elbow = pivot(shoulder, 0, -0.29, 0)
     elbow.rotation.order = 'YXZ'
     const wrist = pivot(elbow, 0, -0.255, 0)
-    sides[name] = { s, hip, knee, ankle, shoulder, elbow, wrist }
+    wrist.rotation.order = 'XZY'
+    const mirrored = ([x, y, z]) => [s * x, y, z]
+    const knuckle = pivot(wrist, ...mirrored(shape.knuckle))
+    const tip = pivot(knuckle, ...mirrored(shape.tip))
+    const thumb = pivot(wrist, ...mirrored(shape.thumb))
+    const toe = pivot(ankle, 0, -0.035, -0.09)
+    sides[name] = { s, hip, knee, ankle, toe, shoulder, elbow, wrist, knuckle, tip, thumb }
   }
 
-  // Legs, trousers and boots
+  // Dress the body around the joints, posed as it was fitted: standing straight
+  // with both arms held a little out.
   const gown = look.lower === 'gown'
-  for (const { s, hip, knee, ankle } of Object.values(sides)) {
-    limb(hip, 0.43, F.thigh[0], F.thigh[1], lowerMat)
-    ball(knee, 0, 0, 0, F.thigh[1] * 0.98, F.thigh[1] * 0.98, F.thigh[1] * 0.98, lowerMat)
-    limb(knee, 0.2, F.calf[0], F.calf[0] * 0.9, lowerMat)
-    limb(knee, 0.24, F.calf[0] * 1.08, F.calf[1] * 1.12, boots, -0.17)
-    mesh(knee, track(new T.CylinderGeometry(F.calf[0] * 1.16, F.calf[0] * 1.1, 0.035, 14), geometries), boots, 0, -0.165, 0)
-    ball(ankle, 0, -0.012, 0, F.calf[1] * 1.1, F.calf[1] * 1.1, F.calf[1] * 1.1, boots)
-    ball(ankle, 0, -0.03, -0.055, 0.047, 0.036, 0.118, boots)
-    ball(ankle, 0, -0.058, -0.04, 0.05, 0.012, 0.125, mat('#1d1519'))
-    hip.userData.side = s
+  for (const { s, shoulder } of Object.values(sides)) shoulder.rotation.z = s * BIND_ARM
+  root.updateMatrixWorld(true)
+  const joints = { pelvis, spine, chest, neck }
+  for (const [name, J] of Object.entries(sides))
+    for (const part of ['hip', 'knee', 'ankle', 'toe', 'shoulder', 'elbow', 'wrist', 'knuckle', 'tip', 'thumb'])
+      joints[name + part[0].toUpperCase() + part.slice(1)] = J[part]
+  const skeleton = new T.Skeleton(BONES.map((name) => joints[name]))
+  function dress(geometry, material) {
+    const m = new T.SkinnedMesh(geometry, material)
+    model.add(m)
+    m.updateMatrixWorld(true)
+    m.bind(skeleton)
+    m.boundingSphere = geometry.boundingSphere
+    return m
   }
-  lathe(pelvis, F.pelvis, lowerMat, 1.08, 0.8)
+  // The photographed folds average mid grey, so brighten the dye to match.
+  const folds = shape.crowd ? { map: fabric.clothFar } : { map: fabric.cloth, normalMap: fabric.clothNormal }
+  const dyed = (hex, lift, extra) => {
+    const material = track(new T.MeshStandardMaterial({ color: hex, roughness: 0.88, metalness: 0, ...extra }), materials)
+    material.color.multiplyScalar(lift)
+    if (material.normalMap) material.normalScale.set(1.15, -1.15)
+    return material
+  }
+  dress(shape.shirt, dyed(look.topColor, 1.6, { ...folds, side: T.DoubleSide }))
+  const trousers = dyed(look.lowerColor, 1.6, folds)
+  // Judge depth as if the trousers were a finger's width deeper, so the cloth
+  // hanging over them always wins where the two touch.
+  const tuck = { value: 0.016 }
+  trousers.onBeforeCompile = (shader) => {
+    shader.uniforms.tuck = tuck
+    shader.vertexShader = 'uniform float tuck;\n' + shader.vertexShader.replace('#include <project_vertex>', `#include <project_vertex>
+      vec4 deeper = projectionMatrix * (mvPosition - vec4(0.0, 0.0, tuck, 0.0));
+      gl_Position.z = deeper.z / deeper.w * gl_Position.w;`)
+  }
+  dress(shape.trousers, trousers)
+  dress(shape.boots, dyed(look.boots, 1.55, { map: fabric.boots, normalMap: fabric.bootsNormal, roughness: 0.52, side: T.DoubleSide }))
+  const flesh = track(skinMaterial(look, fabric[look.body]), materials)
+  dress(shape.rHand, flesh)
+  dress(shape.lHand, flesh)
+  dress(shape.neck, track(skinMaterial(look), materials))
 
-  // Torso and the details on it
-  // Shape a continuous fitted garment from waist to shoulders.
-  const outline = new T.SplineCurve(F.torso.map(([r, y]) => new T.Vector2(r, y)))
-  const bodice = lathe(spine, outline.getPoints(42).map(p => [p.x, p.y]), top, F.chestX, F.chestZ)
-  const fabric = bodice.geometry.attributes.position
-  const relief = y => (female ? 0.029 : 0.008) * exp(-(((y - 0.256) / 0.085) ** 2))
-  for (let i = 0; i < fabric.count; i++) {
-    const x = fabric.getX(i), y = fabric.getY(i), z = fabric.getZ(i)
-    const front = T.MathUtils.smoothstep(-z, 0, 0.135)
-    const shoulder = exp(-(((y - 0.39) / 0.045) ** 2))
-    fabric.setX(i, x * (1 + 0.095 * shoulder))
-    fabric.setZ(i, z - front * relief(y) / F.chestZ)
-  }
-  bodice.geometry.computeVertexNormals()
-  const belt = mesh(spine, track(new T.CylinderGeometry(0.156, 0.172, 0.05, 22), geometries), leather, 0, -0.035, 0)
-  belt.scale.set(1.16, 1, 0.89)
-  ball(spine, 0, -0.035, -0.142, 0.026, 0.02, 0.008, trim)
-  const buttonCount = look.top === 'doublet' ? 5 : 3
+  // Belt, buckle and buttons rest on the finished cloth.
+  const onCloth = (g, y) => track(g, geometries).translate(0, -y, 0)
+  const spineY = HIP_HEIGHT + 0.08
+  mesh(spine, onCloth(band(shape, 0.97, 1.018, 0.013, { tilt: 0.006 }), spineY), mat('#4a2a20', { roughness: 0.55, side: T.DoubleSide }))
+  const front = (y) => -shape.surface(y, 0, true)
+  const buckle = mesh(spine, track(new T.TorusGeometry(0.019, 0.0042, 6, 4), geometries), trim, 0, 0.994 - spineY + 0.006, front(0.994) - 0.017)
+  buckle.rotation.z = pi / 4
+  const buttonCount = look.top === 'doublet' ? 6 : 3
   for (let i = 0; i < buttonCount; i++) {
-    const y = 0.06 + i * (look.top === 'doublet' ? 0.065 : 0.1)
-    const section = F.torso.findIndex(([, height]) => height >= y)
-    const [r, h] = F.torso[section]
-    const [prevR, prevH] = F.torso[section - 1]
-    const z = -(prevR + (r - prevR) * (y - prevH) / (h - prevH)) * F.chestZ - relief(y) - 0.004
-    ball(spine, 0, y, z, 0.011, 0.011, 0.007, trim, BEAD)
+    const y = look.top === 'doublet' ? 1.075 + i * 0.066 : 1.23 + i * 0.075
+    const parent = y > 1.28 ? chest : spine
+    ball(parent, 0, y - (y > 1.28 ? spineY + 0.26 : spineY), front(y) - 0.002, 0.0085, 0.0085, 0.005, trim, BEAD)
   }
-  const n = F.neck
-  lathe(chest, [[n * 1.64, 0.17], [n * 1.28, 0.206], [n, 0.206]], top, 1.1, 1)
-  lathe(chest, [[n * 1.38, 0.2], [n * 1.31, 0.207], [n, 0.207]], trim, 1.1, 1)
-  // Taper the neck under the jaw and shade it where the chin blocks light.
-  const neckMesh = lathe(neck, [[n * 1.25, -0.02], [n, 0.044], [n, 0.071], [n * 0.96, 0.103]],
-    mat(skinHex, { vertexColors: true, roughness: 0.7 }), 1, 1)
-  const points = neckMesh.geometry.attributes.position
-  const tones = new T.BufferAttribute(new Float32Array(points.count * 3), 3)
-  for (let i = 0; i < points.count; i++) {
-    const shade = 0.92 - 0.43 * T.MathUtils.smoothstep(points.getY(i), 0.032, 0.093) * T.MathUtils.smoothstep(-points.getZ(i), -n, n)
-    tones.setXYZ(i, shade, shade, shade)
-  }
-  neckMesh.geometry.setAttribute('color', tones)
-
   // Tunic or doublet hem, and a gown below it
   const hems = []
   if (gown) {
-    hems.push(skirt(pelvis, cloth(look.lowerColor), {
+    hems.push(skirt(pelvis, cloth(look.lowerColor), shape, {
       yTop: 0.048, length: 0.93, rTop: female ? 0.152 : 0.14, rBot: 0.36, sx: 1.12, sz: 0.88, follow: 0.72, flare: 0.08, isGown: true,
     }))
   }
   const hemFollow = gown ? 0.72 : 0.85
-  hems.push(skirt(pelvis, cloth(look.topColor), look.top === 'tunic'
-    ? { yTop: 0.048, length: 0.36, rTop: gown ? (female ? 0.164 : 0.156) : 0.156, rBot: gown ? 0.275 : 0.238, sx: gown ? 1.15 : 1.12, sz: gown ? 0.92 : 0.88, follow: hemFollow, flare: 0.12, wornWithGown: gown }
+  hems.push(skirt(pelvis, cloth(look.topColor), shape, look.top === 'tunic'
+    ? { yTop: 0.048, length: 0.36, rTop: gown ? (female ? 0.164 : 0.156) : 0.156, rBot: gown ? 0.262 : 0.212, sx: gown ? 1.15 : 1.12, sz: gown ? 0.92 : 0.88, follow: hemFollow, flare: 0.12, wornWithGown: gown }
     : { yTop: 0.048, length: 0.15, rTop: gown ? (female ? 0.164 : 0.156) : 0.156, rBot: gown ? 0.215 : 0.19, sx: gown ? 1.15 : 1.12, sz: gown ? 0.92 : 0.88, follow: hemFollow, flare: 0.08, wornWithGown: gown }))
 
   for (const hem of hems) geometries.push(hem.geometry)
 
-  // Arms
-  for (const { shoulder, elbow, wrist } of Object.values(sides)) {
-    const [a, b] = F.upperArm
-    lathe(shoulder, [[b, -0.3], [b * 1.1, -0.235], [a * 1.06, -0.15],
-      [a * 1.22, -0.065], [a * 1.22, -0.03], [a * 1.06, 0.003], [a * 0.72, 0.022],
-      [0.001, 0.03]], top, 1, 1.22)
-    ball(elbow, 0, 0, 0, F.upperArm[1], F.upperArm[1], F.upperArm[1], top)
-    limb(elbow, 0.257, F.forearm[0], F.forearm[1], top)
-    const cuff = mesh(elbow, track(new T.CylinderGeometry(F.forearm[1] * 1.3, F.forearm[1] * 1.35, 0.04, 14), geometries), trim, 0, -0.215, 0)
-    cuff.userData.cuff = true
-    ball(wrist, 0, -0.045, -0.004, F.hand * 0.75, F.hand * 1.25, F.hand * 0.45, skin)
-    ball(wrist, 0, -0.095, -0.01, F.hand * 0.62, F.hand * 0.55, F.hand * 0.4, skin)
-    const thumb = ball(wrist, 0, -0.04, -0.03, F.hand * 0.22, F.hand * 0.55, F.hand * 0.22, skin)
-    thumb.rotation.x = 0.5
+  // Turned-back cuffs hide the join between sleeve and hand.
+  for (const { elbow } of Object.values(sides)) {
+    const w = BUILD[look.body].wrist
+    lathe(elbow, [[w * 0.8, -0.243], [w * 1.04, -0.25], [w * 1.26, -0.247], [w * 1.36, -0.222], [w * 1.34, -0.2], [w * 1.1, -0.194]], trim, 1, 1)
   }
 
   const [hx, hy, hz] = F.head
@@ -617,6 +696,20 @@ export function traveler(options = {}) {
       track(new T.MeshStandardMaterial({ map: cloakTexture, side: T.DoubleSide, roughness: 0.9 }), materials),
     )
     cloak.userData.length = long ? 1.2 : 0.62
+    // Where the clothed back lies behind each point, so the cloak rests on it.
+    const points = cloak.geometry.attributes.uv
+    cloak.userData.back = Float32Array.from({ length: points.count }, (_, i) => {
+      const x = abs(points.getX(i) - 0.5) * (female ? 0.36 : 0.4)
+      const y = HIP_HEIGHT + 0.47 + cloakRise(1 - points.getY(i)) - (1 - points.getY(i)) * cloak.userData.length
+      if (y < 0.95) return -1
+      let near = pi / 2, far = pi
+      for (let n = 0; n < 12; n++) {
+        const a = (near + far) / 2
+        if (shape.surface(y, a, true) * sin(a) > x) near = a
+        else far = a
+      }
+      return -cos(far) * shape.surface(y, far, true) - 0.1 + 0.014
+    })
     cloak.frustumCulled = false
     for (const s of [-1, 1]) ball(chest, s * 0.12, 0.15, -0.085, 0.022, 0.022, 0.014, trim)
   }
@@ -653,7 +746,13 @@ export function traveler(options = {}) {
   let walkW = 0
   let airW = 0
   let airT = 0
-  let landT = 0
+  let dip = 0
+  let dipV = 0
+  let climb = 0
+  let fall = 0
+  let lastY = null
+  let surge = 0
+  let t0 = 0
   let swimW = 0
   let swimMove = 0
   let turnRate = 0
@@ -662,6 +761,13 @@ export function traveler(options = {}) {
   let emote = null
   let emoteT = 0
   let fade = 1
+  let fadeTime = 0.38
+  let stepped = 0
+  let drift = 0
+  let run = 0
+  const course = new T.Vector3(0, 0, -1)
+  const lastSpot = new T.Vector3()
+  const moved = new T.Vector3()
   let weight = 0
   let weightGoal = 0
   let weightTimer = 2 + Math.random() * 4
@@ -685,12 +791,14 @@ export function traveler(options = {}) {
   const tmpQ = new T.Quaternion()
   const rKneePos = new T.Vector3()
   const rAnklePos = new T.Vector3()
+  const rHeelPos = new T.Vector3()
   const lKneePos = new T.Vector3()
   const lAnklePos = new T.Vector3()
+  const lHeelPos = new T.Vector3()
   let prevSeat = null
   let handReady = false
 
-  function solveLeg(s, S, kneeOut, ankleOut) {
+  function solveLeg(s, S, kneeOut, ankleOut, heelOut) {
     tmpE.set(S.hipX, S.hipY || 0, S.hipZ, 'XZY')
     tmpQ.setFromEuler(tmpE)
     kneeOut.set(0, -0.42, 0).applyQuaternion(tmpQ)
@@ -699,78 +807,123 @@ export function traveler(options = {}) {
     ankleOut.set(0, -0.42 - 0.4 * cos(S.kneeX), -0.4 * sin(S.kneeX)).applyQuaternion(tmpQ)
     ankleOut.x += s * F.hipW
     ankleOut.y += HIP_JOINT
+    const ax = S.ankleX || 0, kx = S.kneeX || 0
+    const hy = -0.055 * cos(ax) - 0.065 * sin(ax) - 0.4
+    const hz = -0.055 * sin(ax) + 0.065 * cos(ax)
+    heelOut.set(0, -0.42 + hy * cos(kx) - hz * sin(kx), hy * sin(kx) + hz * cos(kx)).applyQuaternion(tmpQ)
+    heelOut.x += s * F.hipW
+    heelOut.y += HIP_JOINT
   }
 
-  function gait(P, t) {
-    const run = smooth((sp - 5.4) / 3.2)
-    const A = (female ? 0.41 + 0.31 * run : 0.43 + 0.33 * run) * walkW
-    const armA = (female ? 0.24 + 0.50 * run : 0.36 + 0.58 * run) * walkW
-    const gownClear = gown ? 0.08 : 0
-    for (const name of ['r', 'l']) {
-      const S = P[name]
-      const s = sides[name].s
-      const isRight = name === 'r'
-      const ph = phase + (isRight ? 0 : pi)
-      const forward = cos(ph)
-      S.hipX = A * sin(ph)
-      S.kneeX = -(0.06 + (0.85 + 0.75 * run) * max(0, forward) ** 1.4 + 0.12 * run) * walkW
-      S.ankleX = -(S.hipX + S.kneeX) * 0.82 - 0.32 * max(0, -forward) * max(0, -sin(ph)) * walkW
-      // Female: narrower foot track (slight inward alignment); Male: broader athletic stance.
-      S.hipZ = female
-        ? -s * (0.036 - 0.024 * run) * walkW
-        : s * (0.032 + 0.01 * run)
-      S.shX = -armA * sin(ph) * (isRight && female ? 0.78 : 1) + (isRight ? 0.09 : 0.04) * walkW
-      S.shZ = female
-        ? s * ((isRight ? 0.14 : 0.11) + gownClear + 0.05 * run)
-        : s * ((isRight ? 0.12 : 0.085) + (gown ? 0.07 : 0) + 0.06 * run)
-      S.elX = female
-        ? (isRight ? 0.26 : 0.18) + walkW * (0.14 + 1.05 * run) + 0.2 * max(0, -sin(ph)) * walkW
-        : 0.16 + walkW * (0.2 + 1.15 * run) + 0.28 * max(0, -sin(ph)) * walkW
-    }
-    if (female) {
-      P.pelvisY = 0.145 * sin(phase) * walkW * (1 - 0.3 * run)
-      P.pelvisZ = -0.055 * cos(phase) * walkW * (1 - 0.35 * run)
-      P.bodyX = -0.014 * cos(phase) * walkW * (1 - 0.4 * run)
-      P.spineY = -P.pelvisY * (1.25 + 0.15 * run)
-      P.spineZ = -P.pelvisZ * 0.85
-      P.spineX = -(0.022 + 0.14 * run) * walkW
-      P.bodyY = ((0.016 + 0.04 * run) * cos(2 * phase) - 0.028 * run) * walkW
-      P.neckX = -P.spineX * 0.55
-      P.headY = -(P.spineY + P.pelvisY) * 0.9
-      P.headZ = -(P.spineZ + P.pelvisZ) * 0.85
-    } else {
-      P.pelvisY = 0.095 * sin(phase) * walkW * (1 - 0.25 * run)
-      P.pelvisZ = -0.02 * cos(phase) * walkW * (1 - 0.3 * run)
-      P.spineY = -P.pelvisY * (1.85 + 0.25 * run)
-      P.spineZ = -P.pelvisZ * 0.65
-      P.spineX = -(0.045 + 0.18 * run) * walkW
-      P.bodyY = ((0.024 + 0.048 * run) * cos(2 * phase) - 0.036 * run) * walkW
-      P.neckX = -P.spineX * 0.55
-      P.headY = -(P.spineY + P.pelvisY) * 0.82
-      P.headZ = -(P.spineZ + P.pelvisZ) * 0.7
-    }
-    return run
+  function gait(P, pitch, roll) {
+    return travel(recorded, { phase, sp: max(sp, 0.5), drift, female, gown, hipW: F.hipW, pitch, roll }, P)
   }
 
+  const stand = { r: { y: 0, pitch: 0, roll: 0 }, l: { y: 0, pitch: 0, roll: 0 } }
   function idle(P, t) {
+    // Slow sway recorded from a person standing still, plus shifts of weight.
+    const sway = swayFrame(recorded, t + seed)
     const breath = sin(t * 1.65 + seed)
-    P.bodyX = (female ? 0.02 : 0.024) * weight
-    P.pelvisZ = (female ? -0.042 : -0.032) * weight
-    P.spineZ = (female ? 0.036 : 0.028) * weight
-    P.chestX = 0.012 * breath
+    P.bodyX = (female ? 0.032 : 0.028) * weight
+    P.bodyY = -0.014 - 0.008 * abs(weight)
+    P.pelvisX = 0.03 + sway.pelvisX
+    P.pelvisY = 0.04 * weight + sway.pelvisY
+    P.pelvisZ = (female ? -0.062 : -0.04) * weight + sway.pelvisZ
+    P.spineX = -0.04 + sway.spineX
+    P.spineY = -0.03 * weight + sway.spineY
+    P.spineZ = (female ? 0.05 : 0.034) * weight + sway.spineZ
+    P.chestX = -0.02 + 0.012 * breath + sway.chestX
+    P.chestZ = sway.chestZ
+    P.headX = 0.01 + sway.headX
+    P.headY = sway.headY
     for (const name of ['r', 'l']) {
       const S = P[name]
       const s = sides[name].s
       const isRight = name === 'r'
       const relaxed = max(0, -s * weight)
-      S.hipZ = (female ? 0.028 : 0.035) * weight + s * (female ? 0.004 : 0.026)
-      S.hipX = 0.04 * relaxed
-      S.kneeX = -0.02 - 0.17 * relaxed
-      S.ankleX = 0.1 * relaxed
-      S.shX = (isRight ? 0.08 : 0.03) + 0.015 * breath
-      S.shZ = s * ((isRight ? 0.13 : 0.09) + (gown ? 0.075 : 0) + 0.008 * breath) + max(0, weight * s) * 0.03
-      S.elX = 0.14 + (isRight ? 0.16 : 0)
+      const foot = stand[name]
+      foot.x = s * ((female ? 0.082 : 0.112) + 0.012 * relaxed)
+      foot.z = (isRight ? 0.012 : -0.02) - 0.05 * relaxed
+      foot.yaw = -s * (0.13 + 0.12 * relaxed)
+      foot.knee = -s * (0.06 + 0.1 * relaxed)
+      placeFoot(P, name, foot, F.hipW)
+      S.shX = (isRight ? 0.1 : 0.07) + 0.015 * breath + sway[isRight ? 'rShX' : 'lShX']
+      S.shZ = s * ((isRight ? 0.15 : 0.1) + (gown ? 0.075 : 0) + 0.008 * breath) + max(0, weight * s) * 0.03
+      S.elX = 0.2 + (isRight ? 0.14 : 0)
+      S.wrX = 0.02 * breath
+      S.wrY = s * 0.3
+      S.wrZ = -s * 0.04
+      S.fingerCurl = isRight ? 0.88 : 0.3 + 0.03 * breath
     }
+  }
+
+  function restArms(P, kind) {
+    const sigh = 0.012 * sin(t0 * 1.65 + seed)
+    REST[look.body][kind].forEach(([shX, shY, shZ, elX, elY, wrX, wrY, wrZ], i) => {
+      Object.assign(i ? P.r : P.l, { shX: shX + sigh, shY, shZ, elX: elX - sigh, elY, wrX, wrY, wrZ, fingerCurl: i ? 0.95 : 0.2 })
+    })
+  }
+
+  // In the air the pose follows recorded jumps from take-off to touch-down.
+  // Running jumps also split the legs.
+  function leap(P, rise, stride) {
+    const J = jumpFrame(recorded, clamp((1 - rise) / 2, 0, 1))
+    const up = smooth(rise), down = smooth(-rise * 1.15), over = 1 - max(up, down)
+    const lead = phase % (2 * pi) < pi ? P.l : P.r
+    for (const [S, s] of [[P.r, 1], [P.l, -1]]) {
+      const near = S === lead ? 1 : -1
+      const split = stride * (up * (near > 0 ? 0.62 : -0.42) + over * 0.5 * near + down * 0.3 * near)
+      S.hipX = J.hipX + split + 0.04 * near
+      S.kneeX = J.kneeX - stride * (up * (near > 0 ? 0.55 : 0.05) + over * 0.35 + down * (near > 0 ? 0 : 0.3)) - 0.05 * (1 - near)
+      S.ankleX = J.ankleX
+      S.ankleY = S.ankleZ = S.hipY = 0
+      S.hipZ = s * 0.05
+      // Arms swing up with the push, then open for balance on the way down.
+      S.shX = (J.shX + 0.55 * up - near * stride * (0.45 * up + 0.4 * over + 0.2 * down)) * (s > 0 ? 0.7 : 1)
+      S.shY = 0
+      S.shZ = s * (J.shZ * 0.8 + 0.1 * down)
+      S.elX = J.elX * 0.85
+      S.elY = 0
+      S.wrX = 0.1 * down
+      S.fingerCurl = s > 0 ? 0.9 : 0.3 + 0.2 * up
+    }
+    P.pelvisX = J.pelvis - 0.05 * stride
+    P.spineX = J.trunk - 0.08 * stride * over
+    P.neckX = J.neck * 0.4
+    P.headX = J.neck * 0.6
+    P.pelvisY = P.spineY = P.pelvisZ = P.spineZ = P.chestX = P.chestY = P.chestZ = 0
+    P.bodyX = P.bodyY = P.bodyZ = 0
+  }
+
+  // Sitting down and standing up follow the timing of recorded people: bend
+  // forward over the feet, move the hips, then straighten.
+  function seatPose(P, kind, q, rising) {
+    const seat = SEATS[kind]
+    const now = seatFrame(recorded, q, rising), first = seatFrame(recorded, 0, rising), last = seatFrame(recorded, 1, rising)
+    const extra = (key) => now[key] - first[key] - (last[key] - first[key]) * q
+    const height = clamp(now.h, 0, 1)
+    const down = 1 - height
+    const floor = seat.floor / F.scale
+    const seated = seat.top / F.scale + 0.075
+    const back = clamp(rising ? now.back / first.back : now.back / last.back, 0, 1)
+    P.bodyX = 0
+    P.pelvisZ = P.pelvisY = P.spineY = P.spineZ = P.chestY = P.chestZ = 0
+    P.bodyZ = -seat.stand * (1 - back)
+    const hip = seated + (floor + 0.865 - seated) * height
+    P.bodyY = hip - HIP_HEIGHT - HIP_JOINT
+    P.bodyPitch = P.bodyRoll = 0
+    P.pelvisX = clamp(extra('pelvis') * 1.15, -0.6, 0.1)
+    P.spineX = (kind === 'bench' ? -0.05 : -0.07) * down + clamp(extra('trunk'), -0.5, 0.05) * 0.7
+    P.chestX = clamp(extra('trunk'), -0.5, 0.05) * 0.3
+    P.neckX = -(P.pelvisX + P.spineX) * 0.45
+    P.headX = 0
+    for (const [name, s, reach] of [['r', 1, seat.feet[0]], ['l', -1, seat.feet[1]]]) {
+      placeFoot(P, name, {
+        x: s * (F.hipW + reach * seat.splay * 0.9), y: floor, z: -reach, pitch: 0, roll: 0,
+        yaw: -s * 0.14, knee: -s * (0.05 + seat.splay * down),
+      }, F.hipW)
+    }
+    restArms(P, kind)
   }
 
   function emotePose(P, kind, t) {
@@ -781,6 +934,8 @@ export function traveler(options = {}) {
       r.shZ = 0.45 + 0.28 * sin(t * 9)
       r.elX = 0.55 + 0.25 * sin(t * 9 + 1)
       r.elY = 0
+      r.wrZ = 0.22 * sin(t * 9 + 0.8)
+      r.fingerCurl = 0.14
       P.headZ = 0.07
       P.headY = 0.08
       P.spineZ = -0.04
@@ -830,10 +985,12 @@ export function traveler(options = {}) {
         S.ankleX = -(S.hipX + S.kneeX) * 0.8
       }
     } else if (kind === 'sit') {
+      const settle = 1 - smooth(emoteT / SIT_TIME)
       P.bodyY = female ? -0.66 : -0.69
       P.bodyX = 0
       P.pelvisZ = 0
-      P.spineX = -0.08
+      P.spineX = -0.08 - 0.35 * sin(pi * settle)
+      P.neckX = 0.05
       for (const [name, S, s] of [['r', r, 1], ['l', l, -1]]) {
         S.hipX = name === 'r' ? 1.66 : 1.58
         S.hipY = -s * 1.28
@@ -841,46 +998,25 @@ export function traveler(options = {}) {
         S.kneeX = -2.05
         S.ankleX = 0.1
       }
-      r.shX = 0.52
-      r.shZ = (female ? 0.34 : 0.30) + (gown ? 0.04 : 0)
-      r.elX = 1.02
-      l.shX = 0.68
-      l.shZ = -0.18
-      l.elX = 0.62
-    } else if (kind === 'bench' || kind === 'cushion') {
-      const low = kind === 'cushion'
-      P.bodyY = female ? (low ? -0.27 : -0.31) : (low ? -0.285 : -0.34)
-      P.bodyX = 0
-      P.pelvisZ = 0
-      P.spineX = 0.02
-      for (const [S, s] of [[r, 1], [l, -1]]) {
-        S.hipX = low ? 1.55 : 1.52
-        S.hipY = 0
-        S.hipZ = s * (female ? (low ? 0.026 : 0.018) : (low ? 0.055 : 0.05))
-        S.kneeX = low ? -0.62 : -1.52
-        S.ankleX = low ? -0.72 : 0
-      }
-      r.shX = 0.44
-      r.shZ = (female ? 0.36 : 0.31) + (gown ? 0.06 : 0)
-      r.elX = 0.98
-      l.shX = 0.56
-      l.shZ = -0.11
-      l.elX = 0.55
+      restArms(P, kind)
+    } else if (SEATS[kind]) {
+      seatPose(P, kind, clamp(emoteT / SIT_TIME, 0, 1), false)
     } else if (kind === 'lantern') {
       r.shX = 2.65
       r.shZ = 0.25
       r.elX = 0.25
+      r.fingerCurl = 0.9
       P.headX = 0.32
       P.spineX = 0.05
     }
   }
 
   function apply(P) {
-    body.position.set(P.bodyX, HIP_HEIGHT + P.bodyY, 0)
+    body.position.set(P.bodyX, HIP_HEIGHT + P.bodyY, P.bodyZ)
     body.rotation.set(P.bodyPitch, 0, P.bodyRoll)
     pelvis.rotation.set(P.pelvisX, P.pelvisY, P.pelvisZ)
     spine.rotation.set(P.spineX, P.spineY, P.spineZ)
-    chest.rotation.set(P.chestX, 0, 0)
+    chest.rotation.set(P.chestX, P.chestY, P.chestZ)
     neck.rotation.set(P.neckX, P.headY * 0.35, 0)
     head.rotation.set(P.headX, P.headY * 0.65, P.headZ)
     for (const name of ['r', 'l']) {
@@ -888,10 +1024,18 @@ export function traveler(options = {}) {
       const J = sides[name]
       J.hip.rotation.set(S.hipX, S.hipY || 0, S.hipZ)
       J.knee.rotation.set(S.kneeX, 0, 0)
-      J.ankle.rotation.set(S.ankleX, 0, 0)
+      J.ankle.rotation.set(S.ankleX, S.ankleY, S.ankleZ)
+      // The ball of the foot stays flat while the heel peels away.
+      const sole = computeFootKinematics(P, name, F.hipW)
+      const planted = 1 - smooth((sole.toe[1] - 0.012) / 0.07)
+      J.toe.rotation.x = clamp(-sole.worldPitch, 0, 0.95) * planted * (1 - airW)
       J.shoulder.rotation.set(S.shX, S.shY, S.shZ)
       J.elbow.rotation.set(S.elX, S.elY, 0)
-      J.wrist.rotation.set(S.wrX, 0, 0)
+      J.wrist.rotation.set(S.wrX, S.wrY || 0, S.wrZ || 0)
+      const curl = S.fingerCurl || 0
+      J.knuckle.rotation.z = -J.s * curl
+      J.tip.rotation.z = -J.s * curl * 1.05
+      J.thumb.rotation.set(curl * 0.18, J.s * curl * 0.3, -J.s * curl * 0.35)
     }
   }
 
@@ -901,7 +1045,11 @@ export function traveler(options = {}) {
     dt = clamp(Number.isFinite(dt) ? dt : 0.016, 0, 0.1)
     speed = Number.isFinite(speed) ? max(0, speed) : 0
 
-    sp = damp(sp, speed, 9, dt)
+    t0 = t
+    const eased = damp(sp, speed, 9, dt)
+    // Lean into a start and sit back into a stop.
+    surge = damp(surge, dt > 0 ? clamp((eased - sp) / dt, -30, 30) : 0, 8, dt)
+    sp = eased
     const rot = options.preview ? 0 : root.rotation.y
     if (lastRot === null) lastRot = rot
     const rawTurn = dt > 0 ? angleDiff(rot, lastRot) / dt : 0
@@ -911,24 +1059,45 @@ export function traveler(options = {}) {
     const moving = !swimming && !jumping && (sp > 0.25 || turning)
     walkW = damp(walkW, moving ? (sp > 0.25 ? 1 : 0.35) : 0, 7, dt)
 
-    // One half cycle per step, sized to the pace, so feet travel with the ground.
-    const stepLength = clamp(0.62 + 0.085 * sp, 0.62, 1.5)
-    const cadence = turning ? 2.4 : sp / stepLength
-    const before = Math.floor(phase / pi + 0.5)
-    if (!jumping && !swimming) phase += cadence * pi * dt
+    // Advance gait phase at natural human cadence; u=0 (phase=2*PI*k) is Right Heel Strike,
+    // u=0.5 (phase=PI*(2*k+1)) is Left Heel Strike.
+    // Work out which way the body travels compared with where it faces.
+    if (dt > 0 && !options.preview) {
+      const dx = (root.position.x - lastSpot.x) / dt, dz = (root.position.z - lastSpot.z) / dt
+      const pace = Math.hypot(dx, dz)
+      if (pace > 0.2 && pace < 25 && speed > 0.1) {
+        const c = cos(rot), s = sin(rot), blend = 1 - exp(-14 * dt)
+        course.x += ((dx * c - dz * s) / pace - course.x) * blend
+        course.z += ((dx * s + dz * c) / pace - course.z) * blend
+      }
+    }
+    if (sp < 0.15) course.set(0, 0, -1)
+    drift = atan2(course.x, -course.z)
+    const phaseRate = turning ? gaitCycleAdvance(sp, turnRate, turning).phaseRate : strideRate(recorded, max(sp, 0.5), drift) * min(1, sp / 0.3)
+    const before = Math.floor(phase / pi)
+    if (!jumping && !swimming) phase += phaseRate * dt
     if (footstep && !jumping && !swimming && sp > 0.15) {
-      const after = Math.floor(phase / pi + 0.5)
+      const after = Math.floor(phase / pi)
       if (after !== before) footstep(speed, after % 2 ? -1 : 1)
     }
 
-    // Jumping, landing and swimming
-    if (jumping) airT += dt
-    else {
-      if (airT > 0.18) landT = min(1, 0.45 + airT * 0.6)
-      airT = 0
+    // Jumping, landing and swimming. The climb comes from the actual height, so
+    // hops, long falls and other players' jumps all read correctly.
+    const height = root.position.y
+    if (jumping) {
+      const v = lastY === null || dt <= 0 || airT === 0 ? 6.7 : (height - lastY) / dt
+      climb = airT === 0 ? 1 : damp(climb, clamp(v / 6.2, -1.3, 1), 22, dt)
+      if (v < 0) fall = max(fall, -v)
+      airT += dt
+    } else {
+      if (airT > 0.12) dipV += clamp(fall * 0.3, 0.7, 2.7)
+      airT = fall = 0
     }
-    landT = max(0, landT - dt * 3.2)
-    airW = damp(airW, jumping ? 1 : 0, 12, dt)
+    lastY = height
+    // Knees and hips give like a damped spring, then push back up.
+    dipV += (-190 * dip - 19 * dipV) * dt
+    dip = clamp(dip + dipV * dt, -0.01, 0.3)
+    airW = damp(airW, jumping ? 1 : 0, jumping ? 20 : 16, dt)
     swimW = damp(swimW, swimming ? 1 : 0, 5, dt)
     swimMove = damp(swimMove, swimming ? smooth(sp / 2.5) : 0, 3, dt)
 
@@ -958,39 +1127,44 @@ export function traveler(options = {}) {
     copyPose(base, newPoseZero)
     idle(base, t)
     copyPose(act, newPoseZero)
-    const run = gait(act, t)
+    const roll = clamp(turnRate * max(sp, 1) * 0.018, -0.28, 0.28)
+    run = gait(act, clamp(-surge * 0.0085, -0.17, 0.13), roll)
     blendPose(base, act, walkW)
     base.headY += lookYaw
     base.headX += lookPitch
-    base.bodyRoll = clamp(turnRate * max(sp, 1) * 0.018, -0.28, 0.28)
     base.chestX += 0.012 * sin(t * 1.65 + seed)
+    if (!jumping && !swimming) {
+      const minFootY = min(
+        computeFootKinematics(base, 'r', F.hipW).minY,
+        computeFootKinematics(base, 'l', F.hipW).minY,
+      )
+      if (minFootY < 0) base.bodyY -= minFootY
+    }
 
     if (airW > 0.01) {
       copyPose(act, base)
-      act.r.hipX = 0.55
-      act.r.kneeX = -1.05
-      act.r.ankleX = 0.35
-      act.l.hipX = -0.2
-      act.l.kneeX = -0.6
-      act.l.ankleX = 0.2
-      for (const [S, s] of [[act.r, 1], [act.l, -1]]) {
-        S.shX = s > 0 ? -0.35 : 0.65
-        S.shZ = s * 0.5
-        S.elX = 0.6
-      }
-      act.spineX = -0.06
-      act.bodyY = 0.02
+      act.bodyPitch *= 0.4
+      leap(act, climb, smooth(sp / 5))
       blendPose(base, act, airW)
     }
-    if (landT > 0) {
-      const k = smooth(landT)
-      base.bodyY -= 0.13 * k
-      base.spineX -= 0.18 * k
-      for (const S of [base.r, base.l]) {
-        S.hipX += 0.45 * k
-        S.kneeX -= 0.75 * k
-        S.ankleX += 0.3 * k
-        S.elX += 0.35 * k
+    if (abs(dip) > 0.001) {
+      const give = crouchAngles(dip), k = dip / 0.2
+      for (const [S, s] of [[base.r, 1], [base.l, -1]]) {
+        S.hipX += give.hipX
+        S.kneeX += give.kneeX
+        S.ankleX += give.ankleX
+        S.shX -= 0.3 * k
+        S.shZ += s * 0.16 * k
+        S.elX += 0.45 * k
+      }
+      base.pelvisX -= 0.22 * k
+      base.spineX -= 0.24 * k
+      base.neckX += 0.3 * k
+      for (const S of [base.r, base.l]) S.hipX += 0.22 * k
+      base.bodyY -= dip
+      if (!jumping && !swimming) {
+        const low = min(computeFootKinematics(base, 'r', F.hipW).minY, computeFootKinematics(base, 'l', F.hipW).minY)
+        base.bodyY -= low * (1 - airW)
       }
     }
     if (swimW > 0.01) {
@@ -1019,19 +1193,64 @@ export function traveler(options = {}) {
     if (wanted !== emote) {
       copyPose(from, pose)
       prevSeat = isSeat(emote) ? emote : null
+      // Taking or leaving a seat moves the root in one frame. Carry the body over
+      // from where it was, so it steps across instead of jumping.
+      stepped = 0
+      if (SEATS[wanted] || SEATS[prevSeat]) {
+        moved.copy(lastSpot).sub(root.position)
+        if (moved.length() < 3.5) {
+          moved.applyAxisAngle(UP, -root.rotation.y).divideScalar(F.scale)
+          from.bodyX += moved.x
+          from.bodyY += moved.y
+          from.bodyZ += moved.z
+          stepped = Math.hypot(moved.x, moved.z)
+        }
+      }
       emote = wanted
       emoteT = 0
       fade = 0
+      fadeTime = SEATS[wanted] ? 0.3 + 0.12 * stepped : wanted === 'sit' ? 0.8 : SEATS[prevSeat] && stepped < 1.2 ? RISE_TIME : prevSeat ? 0.6 + 0.15 * stepped : 0.38
     }
     emoteT += dt
-    fade = min(1, fade + dt / 0.38)
+    // Walking off hurries the last part of standing up.
+    fade = min(1, fade + (dt / fadeTime) * (prevSeat && !isSeat(emote) && sp > 0.4 ? 1.9 : 1))
     copyPose(target, base)
     if (emote) emotePose(target, emote, t)
     if (fade < 1) blendPose(copyPose(pose, from), target, smooth(fade))
     else copyPose(pose, target)
+    if (fade < 1 && !emote && SEATS[prevSeat] && stepped < 1.2) {
+      copyPose(act, target)
+      seatPose(act, prevSeat, fade, true)
+      act.bodyX += moved.x
+      act.bodyY += moved.y
+      act.bodyZ += moved.z
+      blendPose(copyPose(pose, act), target, smooth((fade - 0.62) / 0.38))
+    } else if (fade < 1 && prevSeat && !isSeat(emote)) {
+      // Weight goes over the feet before the legs straighten.
+      const lean = sin(pi * fade) * 0.36
+      pose.pelvisX -= lean
+      pose.spineX -= lean * 0.6
+      pose.neckX += lean * 0.9
+      pose.r.hipX += lean
+      pose.l.hipX += lean
+    }
+    if (fade < 1 && stepped > 0.3 && (isSeat(emote) || stepped >= 1.2)) {
+      // One stride with each foot covers the distance.
+      const stride = min(1, stepped)
+      for (const [S, w] of [[pose.r, sin(pi * clamp(fade * 1.8 - 0.1, 0, 1))], [pose.l, sin(pi * clamp(fade * 1.8 - 0.7, 0, 1))]]) {
+        S.hipX += 0.42 * w * stride
+        S.kneeX -= 0.75 * w * stride
+      }
+    }
+    lastSpot.copy(root.position)
+    if (!jumping && !swimming && !isSeat(emote) && !(fade < 1 && isSeat(prevSeat))) {
+      // Whatever the gesture, feet never sink below the ground.
+      const low = min(computeFootKinematics(pose, 'r', F.hipW).minY, computeFootKinematics(pose, 'l', F.hipW).minY)
+      if (low < 0) pose.bodyY -= low * (1 - airW) * (1 - swimW)
+    }
     apply(pose)
 
-    const fSeat = smooth(fade)
+    const fSeat = SEATS[emote] ? smooth((emoteT / SIT_TIME - 0.25) / 0.7) : smooth(fade)
     const benchW = (emote === 'bench' ? fSeat : 0) + (fade < 1 && prevSeat === 'bench' ? 1 - fSeat : 0)
     const cushionW = (emote === 'cushion' ? fSeat : 0) + (fade < 1 && prevSeat === 'cushion' ? 1 - fSeat : 0)
     const sitW = (emote === 'sit' ? fSeat : 0) + (fade < 1 && prevSeat === 'sit' ? 1 - fSeat : 0)
@@ -1062,10 +1281,11 @@ export function traveler(options = {}) {
     chest.scale.set(1, 1, breath)
 
     // Clothing follows the legs, wraps over lap/knees when seated, and avoids leg/seat clipping.
-    solveLeg(1, pose.r, rKneePos, rAnklePos)
-    solveLeg(-1, pose.l, lKneePos, lAnklePos)
+    solveLeg(1, pose.r, rKneePos, rAnklePos, rHeelPos)
+    solveLeg(-1, pose.l, lKneePos, lAnklePos, lHeelPos)
     const trail = (0.05 + 0.12 * run) * walkW + 0.04 * airW
     const strideSpread = 0.18 * abs(pose.r.hipX - pose.l.hipX) * (1 - seated)
+    tuck.value = 0.016 + 0.045 * clamp(cushionW + sitW, 0, 1) + 0.012 * benchW
     const skirtState = {
       pose,
       F,
@@ -1078,8 +1298,10 @@ export function traveler(options = {}) {
       sitW,
       rKnee: rKneePos,
       rAnkle: rAnklePos,
+      rHeel: rHeelPos,
       lKnee: lKneePos,
       lAnkle: lAnklePos,
+      lHeel: lHeelPos,
     }
     for (const hem of hems) hem.update(skirtState)
     if (cloak) {
@@ -1091,6 +1313,7 @@ export function traveler(options = {}) {
       const wBot = L > 1 ? 0.64 : 0.5
       const flow = (0.3 + 0.7 * run) * walkW + airW * 0.4 + swimMove * 0.3
       const bowClear = max(0, -lean - 0.1) * (1 - seated)
+      const tunicMoveClear = (0.065 + 0.36 * trail + 0.18 * strideSpread) * (1 - seated)
       const cloakRootY = HIP_HEIGHT + pose.bodyY + 0.47
       const benchSeatY = (0.495 / F.scale) - cloakRootY
       const cushionSeatY = (0.49 / F.scale) - cloakRootY
@@ -1101,10 +1324,12 @@ export function traveler(options = {}) {
           v = 1 - uv.getY(i)
         const wave = sin(u * 9 + v * 4 - t * (2.5 + 3 * flow)) * v
         let x = u * (wTop + (wBot - wTop) * v) + v * v * clamp(-turnRate * 0.05, -0.2, 0.2)
-        let y = -v * L * (1 - 0.25 * flow * v)
-        let z = 0.038 + 0.095 * v - 0.125 * 4 * u * u * (1 - v) ** 3 + v ** 1.6 * flow * 0.52 + wave * (0.02 + 0.045 * flow)
-        // Ease the cloak out over the tunic, wider hem of a gown, and bowed back.
-        z += 0.06 * smooth(v * L * 1.6) + (gown ? 0.065 * smooth(v * L - 0.18) : 0) + bowClear * 0.18 * v
+        let y = cloakRise(v) - v * L * (1 - 0.25 * flow * v)
+        let z = 0.038 + 0.095 * v - 0.125 * 4 * u * u * (1 - v) ** 3 + v ** 1.3 * flow * 0.56 + wave * (0.02 + 0.045 * flow)
+        // Ease the cloak out over the tunic (including mid-stride/run back hem), gown hem, and bowed back.
+        const midBand = sin(pi * clamp(v * L / 0.95, 0, 1))
+        z += 0.08 * smooth(v * L * 1.8) + tunicMoveClear * midBand + (gown ? 0.065 * smooth(v * L - 0.18) : 0) + bowClear * 0.18 * v
+        z = max(z, cloak.userData.back[i])
         if (seated > 0.001) {
           let sx = 0, sy = 0, sz = 0
           if (benchW > 0.001) {
@@ -1190,6 +1415,7 @@ export function traveler(options = {}) {
     shadow.removeFromParent()
     for (const g of geometries) g.dispose()
     for (const m of materials) m.dispose()
+    skeleton.dispose()
   }
   update(0, 0)
   return { root, head, shadow, update, dispose, avatar: look }
