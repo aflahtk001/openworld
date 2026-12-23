@@ -50,7 +50,28 @@ export const outposts = [
   { x: 633, z: 296, level: 7, radius: 7 },
 ]
 export const shelter = { x: -124, z: -459, level: 5, radius: 13 }
+// Castles stand on levelled ground beside a trail. `turn` is the way the gate
+// faces: 0 looks south, a quarter turn looks east, a half turn north.
+const east = Math.PI / 2, north = Math.PI
+export const castles = [
+  { name: 'Casterly Rock', x: -604, z: -159, level: 9, radius: 26, turn: east, plan: 'court', from: [-565.7, -146.6] },
+  { name: 'Driftmark', x: 663, z: 184, level: 9, radius: 24, turn: 0, plan: 'round', from: [632, 223.3] },
+  { name: 'Riverrun', x: -139, z: -107, level: 4.2, radius: 24, turn: north, plan: 'court', from: [-130.6, -145.7] },
+  { name: 'Sunspear', x: 483, z: 475, level: 11.6, radius: 26, turn: east, plan: 'round', from: [511.6, 455.6] },
+  { name: 'Last Hearth', x: -515, z: -365, level: 5.2, radius: 24, turn: north, plan: 'keep', from: [-513, -399.6] },
+  { name: 'Harrenhal', x: -390, z: -564, level: 21, radius: 28, turn: 0, plan: 'ruin', from: [-410, -520.4] },
+  { name: 'Moat Cailin', x: 170, z: -100, level: 6, radius: 22, turn: east, plan: 'ruin', from: [194, -112] },
+  { name: 'Stoney Sept', x: 507, z: -378, level: 13, radius: 20, turn: north, plan: 'abbey', from: [503.6, -401.2] },
+  { name: 'Shipbreaker Bay', x: 125, z: 245, level: 6.2, radius: 24, turn: north, plan: 'keep', from: [120.6, 213.6] },
+  { name: 'Skagos', x: -87, z: -433, level: 5.1, radius: 19, turn: 0, plan: 'keep', from: [-101.1, -413.8] },
+  { name: 'The Frostfangs', x: 262, z: -390, level: 5.2, radius: 20, turn: 0, plan: 'court', from: [251.5, -367.3] },
+  { name: 'Dornish Marshes', x: -483, z: 490, level: 5.6, radius: 20, turn: north, plan: 'round', from: [-499.3, 440] },
+  { name: 'Hellholt', x: 99, z: 523, level: 21.6, radius: 22, turn: north, plan: 'ruin', from: [113.4, 500.2] },
+  { name: 'Oldtown', x: -300, z: 108, level: 3.7, radius: 22, turn: east, plan: 'keep', from: [-274.5, 112.4] },
+  { name: 'Rosby', x: 269, z: 294, level: 6.6, radius: 22, turn: 0, plan: 'court', from: [277, 321.4] },
+]
 export const landmarks = [
+  ...castles,
   caveMouth,
   shelter,
   { ...overlook, level: 39, radius: 5 },
@@ -137,6 +158,11 @@ const routes = [
   [[303,-522],[332,-511],[362,-491]],
   [[303,-522],[overlook.x,overlook.z]],
   [[-335,-529],[caveMouth.x,caveMouth.z]],
+  // A short spur from the trail through each castle gate.
+  ...castles.map(({ x, z, turn, radius, from, plan }) => {
+    const out = (d) => [Math.round(x + d * Math.sin(turn)), Math.round(z + d * Math.cos(turn))]
+    return [from, out(radius + 2), out(plan === 'abbey' ? 9 : 5)]
+  }),
 ]
 const junctions = new Set(routes.flatMap((path) => [path[0].join(), path.at(-1).join()]))
 export const trails = routes.map((path) => trail(path, junctions))

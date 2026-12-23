@@ -88,31 +88,48 @@ export const tiles = paint(512, 256, (c, w, h) => {
   }
   grain(c, w, h, 7500, 3)
 })
+// Warm leaded glass: small diamond panes held in dark lead.
 export const paper = paint(256, 256, (c, w, h) => {
   const g = c.createRadialGradient(110, 157, 2, 128, 124, 170)
-  g.addColorStop(0, '#ffface')
-  g.addColorStop(0.52, '#ffbb60')
-  g.addColorStop(1, '#a63229')
+  g.addColorStop(0, '#ffe9b4')
+  g.addColorStop(0.52, '#f3a552')
+  g.addColorStop(1, '#8a3f28')
   c.fillStyle = g
   c.fillRect(0, 0, w, h)
-  grain(c, w, h, 7000, 3)
-  c.fillStyle = '#371d2b'
-  for (let x = 0; x <= 256; x += 64) c.fillRect(x - 4, 0, 8, h)
-  for (let y = 0; y <= 256; y += 64) c.fillRect(0, y - 2, w, 5)
-  for (let y of [14, 242]) c.fillRect(0, y, w, 4)
-  for (let x = 0; x <= 256; x += 16) {
-    c.fillRect(x - 1, 0, 3, 64)
-    c.fillRect(x - 1, 192, 3, 64)
+  for (let y = 0; y < h; y += 32)
+    for (let x = 0; x < w; x += 32) {
+      c.fillStyle = (x * 7 + y * 3) % 5 < 2 ? 'rgba(255,244,210,.13)' : 'rgba(84,34,22,.13)'
+      c.beginPath()
+      c.moveTo(x + 16, y)
+      c.lineTo(x + 32, y + 16)
+      c.lineTo(x + 16, y + 32)
+      c.lineTo(x, y + 16)
+      c.fill()
+    }
+  c.strokeStyle = '#2c1f20'
+  c.lineWidth = 3
+  for (let i = -h; i < w; i += 32) {
+    c.beginPath()
+    c.moveTo(i, 0)
+    c.lineTo(i + h, h)
+    c.moveTo(i, h)
+    c.lineTo(i + h, 0)
+    c.stroke()
   }
+  c.fillStyle = '#2f2322'
+  c.fillRect(122, 0, 12, h)
+  c.fillRect(0, 122, w, 10)
+  c.lineWidth = 12
+  c.strokeRect(0, 0, w, h)
 })
-export const ribbed = paint(128, 256, (c, w, h) => {
-  const g = c.createLinearGradient(0, 0, 0, h)
-  ;['#ac2530', '#ff842d', '#fff0a4', '#ff8229', '#a51222'].forEach((s, i) => g.addColorStop(i / 4, s))
+// Horn panes of an iron lantern with a candle burning behind them.
+export const horn = paint(64, 128, (c, w, h) => {
+  const g = c.createRadialGradient(w / 2, h * 0.62, 2, w / 2, h * 0.55, h * 0.62)
+  g.addColorStop(0, '#fff6cf')
+  g.addColorStop(0.3, '#ffc864')
+  g.addColorStop(1, '#a2521f')
   c.fillStyle = g
   c.fillRect(0, 0, w, h)
-  c.fillStyle = '#671f2575'
-  for (let i = 0; i < h; i += 13) c.fillRect(0, i, w, 2)
-  grain(c, w, h, 1700, 4)
 })
 export function radial(stops) {
   return paint(128, 128, (c) => {
@@ -139,8 +156,8 @@ export const solid = new T.MeshLambertMaterial()
 export const unlit = new T.MeshBasicMaterial()
 export const timber = new T.MeshLambertMaterial({ map: wood })
 export const brick = new T.MeshLambertMaterial({ map: stone })
-export const shoji = new T.MeshBasicMaterial({ map: paper })
-export const lamp = new T.MeshBasicMaterial({ map: ribbed })
+export const panes = new T.MeshBasicMaterial({ map: paper })
+export const lamp = new T.MeshBasicMaterial({ map: horn })
 export const canopy = new T.MeshBasicMaterial({ map: flowers, side: T.DoubleSide, alphaTest: 0.43 })
 canopy.onBeforeCompile = (shader) => {
   // Thin out edge-on sprays and branches that would occlude the follow camera.

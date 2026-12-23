@@ -12,17 +12,19 @@ import {
   pick,
   timber,
   brick,
-  shoji,
+  panes,
   solid,
   unlit,
   pool,
 } from './art.js'
-import { gate, pine, lantern, post } from './scenery.js'
+import { pine, lantern, post } from './scenery.js'
+import { archway } from './castles.js'
+import { oak, plaster, roundPlaster, roundSlate, roundThatch, roundWall, slate, thatch, wall as stonework } from './stonework.js'
 import { tuft } from './details.js'
 import { terrainHeight, settlements, cottages, camps, roadDistance, summit, winter } from './terrain.js'
 import { islands } from './land.js'
 import { bounds, valley } from './bounds.js'
-import { lodges, trails, shelter, outposts, trailheads, caveMouth } from './frontier.js'
+import { castles, lodges, trails, shelter, outposts, trailheads, caveMouth } from './frontier.js'
 import { generator, heath, noise, woodland, snowWoods } from './north.js'
 
 const bark = 0x522f2c,
@@ -36,29 +38,29 @@ function windowFrame(b, x, y, z, angle) {
   const dx = sin(angle),
     dz = cos(angle)
   b.box(x, y, z, 1.58, 1.63, 0.21, bark, solid, angle)
-  b.box(x + dx * 0.12, y, z + dz * 0.12, 1.32, 1.42, 0.08, cream, shoji, angle)
+  b.box(x + dx * 0.12, y, z + dz * 0.12, 1.32, 1.42, 0.08, cream, panes, angle)
   b.box(x + dx * 0.1, y - 0.86, z + dz * 0.1, 1.84, 0.14, 0.53, 0x995832, timber, angle)
   b.glow(x, y, z, 2.8, 0xff9025, 0.33)
 }
 function entrance(b, x, y, z) {
   b.box(x, y + 1.26, z, 1.85, 2.53, 0.4, 0x352738)
   b.box(x, y + 1.17, z + 0.22, 1.49, 2.33, 0.11, 0xba6332, timber)
-  b.box(x, y + 1.71, z + 0.29, 0.9, 0.89, 0.09, cream, shoji)
+  b.box(x, y + 1.71, z + 0.29, 0.9, 0.89, 0.09, cream, panes)
   b.ball(x + 0.5, y + 1.06, z + 0.32, 0.14, 0.14, 0.16, amber)
-  b.box(x, y + 0.09, z + 0.5, 2.68, 0.2, 1.2, 0xb69776, brick)
+  b.box(x, y + 0.09, z + 0.5, 2.68, 0.2, 1.2, 0xcfc4b4, stonework)
   lantern(b, x - 1.23, y + 2.12, z + 0.5, 0.74)
 }
 function homestead(b, x, y, z, style) {
   const w = style === 2 ? 10 : 8,
     d = style === 2 ? 7 : 6
   const h = style === 0 ? 5.95 : 3.64
-  const wall = [0xedd4ac, 0xb97749, 0xffdda4][style]
-  const roof = [0x426574, 0x3e6854, 0xbf5431][style]
+  const wall = [0xf0dfc2, 0xa57f5c, 0xf2ddb4][style]
+  const roof = [0x62717e, 0xc2a060, 0xa8553c][style]
   b.block(x, z, w + 0.14, d + 0.53, y + h + 3, true)
   b.shadow(x, y, z, w + 5, d + 5)
-  b.box(x, y + 0.09, z, w + 0.49, 0.76, d + 0.44, 0x958d8b, brick)
-  b.box(x, y + h / 2, z, w, h, d, wall, style === 1 ? timber : solid)
-  b.piece(gable, solid, wall, x, y + h, z - d / 2, w, w, d)
+  b.box(x, y + 0.09, z, w + 0.49, 0.76, d + 0.44, 0xcfc4b4, stonework)
+  b.box(x, y + h / 2, z, w, h, d, wall, style === 1 ? oak : plaster)
+  b.piece(gable, style === 1 ? oak : plaster, wall, x, y + h, z - d / 2, w, w, d)
   for (const level of [0.39, 3.15, h]) b.box(x, y + level, z, w + 0.26, 0.19, d + 0.22, bark)
   if (style === 1)
     for (let j = 0; j < 9; j++) b.box(x, y + j * 0.37 + 0.39, z, w + 0.14, 0.059, d + 0.15, 0x724835)
@@ -67,21 +69,7 @@ function homestead(b, x, y, z, style) {
       b.box(x + s * (w / 2 - 0.09), y + h / 2, z + t * (d / 2 - 0.04), 0.28, h, 0.31, bark)
     const tilt = (-s * pi) / 4
     const center = x + s * (w / 4 + 0.1)
-    b.box(center, y + h + w / 4 - 0.055, z, w * 0.707 + 1.38, 0.36, d + 1.51, roof, solid, 0, 0, tilt)
-    for (let j = 0; j < 12; j++)
-      b.box(
-        center,
-        y + h + w / 4 + 0.21,
-        z + (j / 11 - 0.5) * (d + 1.46),
-        w * 0.707 + 1.36,
-        0.09,
-        0.081,
-        roof,
-        solid,
-        0,
-        0,
-        tilt,
-      )
+    b.box(center, y + h + w / 4 - 0.055, z, w * 0.707 + 1.38, 0.36, d + 1.51, roof, style === 1 ? thatch : slate, 0, 0, tilt)
     for (const dz of [-1, 1]) {
       b.box(
         center,
@@ -91,7 +79,7 @@ function homestead(b, x, y, z, style) {
         0.42,
         0.18,
         bark,
-        timber,
+        oak,
         0,
         0,
         tilt,
@@ -106,23 +94,23 @@ function homestead(b, x, y, z, style) {
     }
     windowFrame(b, x, y + h + 1.42, z + (s * d) / 2, s > 0 ? 0 : pi)
   }
-  b.box(x + w * 0.27, y + h + w * 0.25, z - 1.27, 1.1, w * 0.59, 1.17, 0xa4756c, brick)
+  b.box(x + w * 0.27, y + h + w * 0.25, z - 1.27, 1.1, w * 0.59, 1.17, 0xc9b09c, stonework)
   b.box(x + w * 0.27, y + h + w * 0.54, z - 1.27, 1.36, 0.33, 1.45, bark)
   b.box(x, y + h + w * 0.5 + 0.19, z, 0.35, 0.32, d + 1.81, bark)
   entrance(b, x, y, z + d / 2)
   if (style === 1) {
-    b.box(x, y + 3.09, z + d / 2 + 0.84, w + 0.42, 0.17, 1.84, roof, solid, 0, 0.14)
+    b.box(x, y + 3.09, z + d / 2 + 0.84, w + 0.42, 0.17, 1.84, roof, thatch, 0, 0.14)
     for (const s of [-1, 1]) b.box(x + s * 3.72, y + 1.52, z + d / 2 + 1.6, 0.16, 3.04, 0.16, bark)
   }
 }
 function roundhouse(b, x, y, z) {
   b.shadow(x, y, z, 13, 13)
   b.block(x, z, 6.55, 6.55, y + 6, true)
-  b.tube(x, y + 1.78, z, 3.74, 4, 3.58, 0xffd799, 18)
-  b.tube(x, y + 0.24, z, 4.04, 4.15, 0.55, 0x938580, 18, brick)
+  b.tube(x, y + 1.78, z, 3.74, 4, 3.58, 0xf2dcb2, 18, roundPlaster)
+  b.tube(x, y + 0.24, z, 4.04, 4.15, 0.55, 0xcfc4b4, 18, roundWall)
   for (let j = 0; j < 6; j++) {
     const r = 5.19 - j * 0.69
-    b.tube(x, y + 3.58 + j * 0.56, z, r - 1.05, r, 0.81, j % 2 ? 0xc78c46 : 0xd6a459, 20)
+    b.tube(x, y + 3.58 + j * 0.56, z, r - 1.05, r, 0.81, j % 2 ? 0xc9a566 : 0xd8b678, 20, roundThatch)
   }
   b.tube(x, y + 6.89, z, 0.06, 1.51, 1.01, 0x86532f, 20)
   b.ball(x, y + 7.36, z, 0.32, 0.54, 0.32, amber)
@@ -134,9 +122,9 @@ function roundhouse(b, x, y, z) {
 }
 
 function windmill(b, updates, x, y, z) {
-  b.tube(x, y + 6.85, z, 2.81, 4.4, 13.72, 0xf4dac1, 20)
+  b.tube(x, y + 6.85, z, 2.81, 4.4, 13.72, 0xe8d8c0, 20, roundWall)
   b.block(x, z, 8, 8, y + 15, true)
-  b.tube(x, y + 15.28, z, 0.14, 3.76, 3.9, 0x8c3730, 20)
+  b.tube(x, y + 15.28, z, 0.14, 3.76, 3.9, 0x9a4e3c, 20, roundSlate)
   b.tube(x, y + 13.24, z, 3.62, 3.64, 0.41, bark, 20)
   b.tube(x, y + 5.81, z, 4.27, 4.27, 0.38, 0x714132, 20)
   entrance(b, x, y, z + 4.23)
@@ -201,7 +189,7 @@ function cart(b, x, y, z) {
   b.block(x, z, 2.8, 2, 1.7 + y)
 }
 function well(b, x, y, z) {
-  b.tube(x, y + 0.5, z, 1.45, 1.45, 1, 0xafa1a3, 14, brick)
+  b.tube(x, y + 0.5, z, 1.45, 1.45, 1, 0xd0c5b5, 14, roundWall)
   b.tube(x, y + 1, z, 1.21, 1.21, 0.035, 0x134859, 14)
   for (const s of [-1, 1]) {
     b.box(x + s * 1.24, y + 2, z, 0.18, 2.91, 0.18, bark)
@@ -522,6 +510,7 @@ function reserved(x, z) {
   if (islands.some((l) => abs(x - l.x) < l.w / 2 + 2 && abs(z - l.z) < l.d / 2 + 2)) return true
   if (settlements.some((site) => hypot(x - site.x, z - site.z) < site.radius + 1)) return true
   if (cottages.some((site) => hypot(x - site.x, z - site.z) < 12)) return true
+  if (castles.some((site) => hypot(x - site.x, z - site.z) < site.radius + 3)) return true
   if (camps.some((site) => hypot(x - site.x, z - site.z) < 13)) return true
   return false
 }
@@ -626,7 +615,7 @@ function glassShelter(b) {
 
 function northernGround(b) {
   // Tufts favour thawed patches. Higher up the same pockets hold scree.
-  const clearings = [shelter, caveMouth, ...lodges, ...outposts]
+  const clearings = [shelter, caveMouth, ...castles, ...lodges, ...outposts]
   // Low forked shoots poke through the banks between the taller trunks.
   const random = generator(5421)
   for (const [cx, cz, w, d] of snowWoods) {
@@ -691,7 +680,7 @@ function waypoints(b, updates) {
   windmill(b, updates, 558, 9, 457)
   cart(b, 566, 9, 460)
   well(b, -589, 7, -103)
-  gate(b, -584, 7, -99, 1.12)
+  archway(b, -584, 7, -99, 1.05, { stone: 0xe8c79c, roof: 0x9a4a35 })
   // A ring of weathered standing stones with a clear southern approach.
   for (let i = 1; i < 12; i++) {
     const angle = (i * pi) / 6,
@@ -702,7 +691,7 @@ function waypoints(b, updates) {
     b.block(x, z, 1.86, 1.69, 30 + h)
     lantern(b, 76 + 9.18 * sin(angle), 32, 454 + 9.18 * cos(angle), 0.85)
   }
-  gate(b, 76, 30, 449, 1.36)
+  archway(b, 76, 30, 449, 1.2, { stone: 0xa88f7c, roof: null, house: 4 })
   // Alternate cairns and warm lanterns by distance, independent of the
   // number of control points along each winding trail.
   for (const path of trails) {

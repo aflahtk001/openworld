@@ -4,7 +4,7 @@ import { jumpFrame, placeFoot, seatFrame, strideRate, swayFrame, travel } from '
 import { fabric, figure, recorded } from './dress.js'
 import * as T from 'three'
 import { BIND_ARM, BONES, BUILD, band } from './figure.js'
-import { paint, rand, soft, halo, ribbed } from './art.js'
+import { paint, rand, soft, halo, horn } from './art.js'
 import { SKIN_TONES, avatarFromTint, sanitizeAvatar } from './avatar.js'
 
 // Jointed traveler with a fitted portrait. The figure faces -Z.
@@ -771,7 +771,7 @@ export function traveler(options = {}) {
   const brass = mat('#ffc66d', { roughness: 0.35, metalness: 0.4 })
   const lanternBody = pivot(lantern, 0, 0, 0)
   mesh(lanternBody, track(new T.CylinderGeometry(0.008, 0.008, 0.12, 6), geometries), brass, 0, -0.06, 0)
-  mesh(lanternBody, track(new T.CylinderGeometry(0.085, 0.075, 0.17, 8), geometries), track(new T.MeshBasicMaterial({ map: ribbed }), materials), 0, -0.2, 0)
+  mesh(lanternBody, track(new T.CylinderGeometry(0.085, 0.075, 0.17, 8), geometries), track(new T.MeshBasicMaterial({ map: horn }), materials), 0, -0.2, 0)
   for (const y of [-0.11, -0.29]) mesh(lanternBody, track(new T.CylinderGeometry(0.095, 0.095, 0.026, 8), geometries), mat('#1d1930'), 0, y, 0)
   const glow = new T.Sprite(
     track(new T.SpriteMaterial({ map: halo, color: 0xff9519, blending: T.AdditiveBlending, opacity: 0.85, depthWrite: false }), materials),

@@ -65,15 +65,14 @@ function market(b, x, z, h, snow) {
   }
 }
 
-function fairyLights(b, x1, x2, z, y, drop) {
+/** Rows of small cloth pennants strung across the street. */
+function bunting(b, x1, x2, z, y, drop) {
   const point = (t) => V(x1 + (x2 - x1) * t, y - drop * 4 * t * (1 - t), z)
   const n = 26
   for (let i = 0; i < n; i++) {
-    const a = point(i / n),
-      end = point((i + 1) / n)
-    b.beam(a, end, 0.022, 0x392633, 0.022, 4)
-    b.ball(a.x, a.y - 0.069, z, 0.109, 0.144, 0.109, 0xffe5a6, unlit)
-    b.glow(a.x, a.y - 0.065, z, 0.93, 0xff9734, 0.77)
+    const a = point(i / n), end = point((i + 1) / n)
+    b.beam(a, end, 0.02, 0x4a3a30, 0.02, 4)
+    b.box(a.x, a.y - 0.2, z, 0.3, 0.3, 0.02, [0x8d2a30, 0xe5d3a4, 0x35557a][i % 3], solid, 0, 0, pi / 4)
   }
 }
 
@@ -107,19 +106,7 @@ export function decorate(b, snow) {
       snow.rock(x, 2.67, z, rand(0.8, 1.72), rand(0.17, 0.41), rand(0.8, 2.3), 0xe5edff)
     }
   }
-  for (const z of [-29, -10, 10]) fairyLights(snow, 95, 111, z, 8.3, 1.39)
-  for (const z of [-7, -26, 14]) {
-    for (let s of [-1, 1]) {
-      const x = 103 + s * 8.6
-      for (let i = 0; i < 25; i++) {
-        const a = i * 2.43,
-          y = i * 0.143,
-          r = 1.13 - y * 0.261
-        snow.ball(x + r * cos(a), 3.4 + y, z + 2 + r * sin(a), 0.109, 0.109, 0.109, 0xffdb9b, unlit)
-        snow.glow(x + r * cos(a), 3.4 + y, z + 2 + r * sin(a), 0.71, 0xff8a29, 0.65)
-      }
-    }
-  }
+  for (const z of [-29, -10, 10]) bunting(snow, 95, 111, z, 8.3, 1.39)
   for (let i = 0; i < 40; i++) {
     const z = 41 + i
     b.box(rand(-0.17, 0.17), 1.316, z, rand(3.2, 3.86), 0.053, 0.94, 0xa0a0b6, brick, rand(-0.032, 0.032))

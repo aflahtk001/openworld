@@ -1,6 +1,6 @@
 import { basinAt, waterLevel } from './headwaters.js'
 import { valley } from './bounds.js'
-import { crossings, lodges, trailheads, caveMouth } from './frontier.js'
+import { castles, crossings, lodges, trailheads, caveMouth } from './frontier.js'
 import {
   atPeak,
   onMountain,
@@ -49,6 +49,9 @@ export function ground(x, z) {
 export function region(x, z) {
   for (const place of trailheads) {
     if (hypot(x - place.x, z - place.z) < 50) return place.name
+  }
+  for (const castle of castles) {
+    if (hypot(x - castle.x, z - castle.z) < castle.radius + 6) return castle.name
   }
   if (z < valley.north) {
     if (x > -225 && x < -38 && z > -512) return 'Skagos'

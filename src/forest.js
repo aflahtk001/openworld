@@ -11,6 +11,7 @@ const tile = 48
 
 function reserved(x, z) {
   if (reserves.some((p) => (p.x - x) ** 2 + (p.z - z) ** 2 < (p.radius + 2) ** 2)) return true
+  if (abs(x - 563) < 4 && abs(z - 471) < 4) return true // the bench at Sunspear
   if (trailheads.some((p) => abs(p.x - x) < 3 && abs(p.z - z) < 10)) return true
   if (abs(x - 542) < 15 && z < -408 && z > -435) return true
   return abs(x + 481) < 12 && z < 434 && z > 410

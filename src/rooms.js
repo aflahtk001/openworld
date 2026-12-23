@@ -8,7 +8,7 @@ import {
   pick,
   sin,
   cos,
-  shoji,
+  panes,
   brick,
   solid,
   unlit,
@@ -17,6 +17,7 @@ import {
   skyImage,
 } from './art.js'
 import { lantern, pine } from './scenery.js'
+import { Site, oak, plaster, rose, roundWall, stained, wall as stonework } from './stonework.js'
 import { collisionMap, doors } from './land.js'
 import { buildBenches } from './benches.js'
 import { roomFurniture } from './seating.js'
@@ -246,34 +247,37 @@ export function makeRoom(id) {
   if (style === 'cave') return makeCave()
   const winter = id === 2 || id === 3,
     ballroom = id === 3,
-    tea = id === 1
+    tea = id === 1,
+    chapel = id === 0
+  const masonry = winter || chapel
   const scene = new T.Scene()
   scene.background = new T.Color(0x332443)
   const b = new Builder(scene),
     ticks = []
   const walls = collisionMap(b)
-  const tile = (ballroom ? checker : wood).clone()
-  tile.repeat.set(ballroom ? 7 : 3, ballroom ? 8 : 32)
+  const paved = ballroom || chapel
+  const tile = (paved ? checker : wood).clone()
+  tile.repeat.set(paved ? 7 : 3, paved ? 8 : 32)
   b.card(
     0,
     0,
     0,
     16,
     18,
-    ballroom ? 0xe3daee : 0x995735,
+    paved ? 0xe3daee : 0x995735,
     new T.MeshStandardMaterial({ map: tile }),
     0,
     -pi / 2,
   )
-  const wallColor = winter ? 0x936471 : style ? 0xc88d56 : 0xb67454
+  const wallColor = winter ? 0xb4b0b6 : chapel ? 0xe6d8c2 : style ? 0xdcc096 : 0xe2c8a0
   b.box(0, 9.35, 0, 16, 0.32, 18, black)
   const view = skyImage.clone()
   view.offset.set(0.125, 0.115)
   view.repeat.set(0.24, 0.62)
   const glass = new T.MeshBasicMaterial({ map: view })
   for (const s of [-1, 1]) {
-    b.box(s * 8, 4.5, 0, 0.46, 9, 18, wallColor, winter ? brick : timber)
-    b.box(0, 4.5, s * 9, 16, 9, 0.46, wallColor, winter ? brick : timber)
+    b.box(s * 8, 4.5, 0, 0.46, 9, 18, wallColor, masonry ? stonework : plaster)
+    b.box(0, 4.5, s * 9, 16, 9, 0.46, wallColor, masonry ? stonework : plaster)
     for (const h of [0.38, 3.53, 7.46, 8.77]) {
       b.box(s * 7.73, h, 0, 0.33, 0.29, 18, walnut)
       b.box(0, h, s * 8.72, 16, 0.29, 0.45, walnut)
@@ -282,7 +286,7 @@ export function makeRoom(id) {
     for (const z of [-6, -2, 2, 6]) {
       b.box(s * 7.47, 4.5, z - 1.94, 0.48, 9, 0.59, walnut)
       b.box(s * 7.42, 4.23, z, 0.16, 6.52, 3.35, black)
-      b.box(s * 7.33, 4.23, z, 3.11, 6.29, 0.08, 0xa2b6ff, glass, pi / 2)
+      b.box(s * 7.33, 4.23, z, 3.11, 6.29, 0.08, chapel ? 0xffffff : 0xa2b6ff, chapel ? stained : glass, pi / 2)
       for (let k of [-1, 1]) b.box(s * 7.25, 4.23, z + k * 0.53, 0.11, 6.38, 0.097, walnut)
       for (let k = 0; k < 5; k++) b.box(s * 7.25, 1.4 + k * 1.31, z, 0.11, 0.093, 3.21, walnut)
       lantern(b, s * 6.65, 3.38, z, 1.13, !winter)
@@ -293,16 +297,16 @@ export function makeRoom(id) {
     for (let k of [-1, 1]) b.box(s * 4.69 + k * 0.49, 4.78, -8.11, 0.095, 6.64, 0.16, walnut)
     for (let h = 2; h < 8; h += 1.62) b.box(s * 4.69, h, -8.11, 3.22, 0.095, 0.16, walnut)
     for (let z of [-4.5, 0, 4.5]) {
-      b.tube(s * 5.83, 4.52, z, 0.22, 0.27, 9, winter ? 0x725566 : style ? walnut : 0x9e2628)
+      b.tube(s * 5.83, 4.52, z, 0.22, 0.27, 9, masonry ? 0xcfc6b8 : walnut, 12, masonry ? roundWall : oak)
       b.block(s * 5.83, z, 0.53, 0.53, 9)
-      for (let y of [0.19, 0.72, 6.9, 8.6]) b.tube(s * 5.83, y, z, 0.33, 0.33, 0.13, brass)
+      for (let y of [0.19, 0.72, 6.9, 8.6]) b.tube(s * 5.83, y, z, 0.33, 0.33, 0.13, masonry ? 0xd8cfc0 : 0x2f2a2c)
       b.box(0, 8.5, z, 15.7, 0.56, 0.43, walnut)
     }
   }
   if (!ballroom)
     b.card(0, 0.012, 0.3, 8.6, 11.4, 0xffd9c2, new T.MeshLambertMaterial({ map: carpet }), 0, -pi / 2)
   b.box(0, 1.87, 8.55, 2.85, 3.75, 0.5, walnut)
-  b.box(0, 1.95, 8.26, 2.44, 3.31, 0.16, 0xffebb3, shoji)
+  b.box(0, 1.95, 8.26, 2.44, 3.31, 0.16, 0xffebb3, panes)
   b.box(0, 1.95, 8.12, 0.11, 3.32, 0.19, walnut)
   for (let i = 0; i < 12; i++) {
     const a = (i * pi) / 6
@@ -363,9 +367,9 @@ export function makeRoom(id) {
       b.box(0, 0.21 + i * 0.38, -6.95, 7 - i * 0.64, 0.42, 2.74 - i * 0.33, walnut, timber)
     b.block(0, -6.95, 7, 2.7, 1.6)
     for (let j = -4; j <= 4; j++) candle(b, j * 0.61, 1.19, -6.42)
-    for (let j = 0; j < 2; j++) b.box(0, 3.6, -7.38, 2.21, 2.21, 0.23, brass, solid, 0, 0, (pi * j) / 4)
-    b.ball(0, 3.6, -7.19, 1.87, 1.87, 0.28, 0xffebb1, unlit)
-    b.glow(0, 3.6, -6.6, 6)
+    if (chapel) b.card(0, 4.6, -7.94, 4.2, 4.2, 0xffffff, rose)
+    else for (const s of [-1, 0, 1]) new Site(b, 0, 0, 0).banner(s * 1.9, 7, -8.5, 1.5, 3, s + 1)
+    b.glow(0, 4.6, -7.2, 6, 0xe58a5c, 0.4)
   }
   for (const args of roomFurniture[id].chairs) chair(b, ...args)
   for (const [x, z] of roomFurniture[id].lowTables) teaTable(b, x, z, true)

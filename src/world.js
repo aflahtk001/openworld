@@ -2,13 +2,15 @@ import * as T from 'three'
 import { buildBenches } from './benches.js'
 import { Builder, V, pi, rand, pick, cos, sin, abs, timber, brick, unlit, paint, stone } from './art.js'
 import { atmosphere } from './atmosphere.js'
-import { islands, bridges, collisionMap, indexWalls } from './land.js'
+import { islands, bridges, collisionMap, ground, indexWalls } from './land.js'
 import { bounds } from './bounds.js'
 import { forest, growForest } from './forest.js'
 import { coniferTexture } from './conifers.js'
 import { caveEntrance } from './cave.js'
-import { cherry, gate, house, lantern, pine, post, roof } from './scenery.js'
-import { bridge, cottage, castle } from './architecture.js'
+import { cherry, house, lantern, pine, post } from './scenery.js'
+import { bridge } from './architecture.js'
+import { archway, buildCastles, cathedral, cityWalls, manor, seaFort, stronghold } from './castles.js'
+import { wall } from './stonework.js'
 import { decorate } from './details.js'
 import { waterfalls } from './waterfalls.js'
 import { terrainMesh, snowOffset } from './terrain.js'
@@ -18,7 +20,7 @@ function island(b, land) {
   const { x, y, z, w, d, type } = land
   const snowy = type === 'snow' || type === 'keep'
   const garden = type === 'falls' || type === 'grove'
-  b.box(x, y / 2 - 0.3, z, w, y + 0.54, d, snowy ? 0x9296ae : 0x746778, brick)
+  b.box(x, y / 2 - 0.3, z, w, y + 0.54, d, snowy ? 0xb2b6c4 : 0xcbb9a4, wall)
   const tex = stone.clone()
   tex.repeat.set(w / 7, d / 7)
   const m = new T.MeshLambertMaterial({ map: tex, color: snowy ? 0xc8dcff : garden ? 0x749887 : 0x9293ae })
@@ -136,8 +138,9 @@ function boat(b, x, z, s, boats) {
 }
 
 function town(b) {
-  house(b, 2, 1.3, -46, 14, 14, 5, true)
-  gate(b, 2, 1.3, -22, 1.18)
+  cathedral(b, 2, 1.3, -46)
+  archway(b, 2, 1.3, -22, 1.05)
+  cityWalls(b)
   for (const s of [-1, 1]) {
     house(b, 21 * s, 1.3, -12, 10, 8, s === 1 ? 2 : 3)
     house(b, 34 * s, 1.3, -25, 9, 9, 2)
@@ -158,7 +161,9 @@ function town(b) {
     for (let i = 0; i < 18; i++) {
       const x = s * rand(8, 39),
         z = rand(-67, -60)
-      pine(b, x, 1.3, z, rand(0.87, 2.6), false)
+      const size = rand(0.87, 2.6)
+      // Keep the road to the north gate open.
+      if (abs(x - 23) > 4.6) pine(b, x, 1.3, z, size, false)
     }
     for (let j = 0; j < 16; j++) {
       const x = s * rand(4.5, 13),
@@ -172,27 +177,12 @@ function town(b) {
       cherry(b, x, 1.3, rand(44, 80), rand(1.24, 2.14))
     }
   }
-  for (let i = 0; i < 38; i++) {
-    const x = rand(-42, 42),
-      z = rand(-60, -3),
-      y = rand(12, 32)
-    b.box(x, y, z, 0.42, 0.68, 0.42, pick([0xffbe68, 0xff8050]), unlit)
-    b.glow(x, y, z, 2.52, 0xff6b16)
-  }
-  for (let i = 0; i < 6; i++) {
-    gate(b, 0, 1.3, 45 + i * 4, 1.08)
-    for (const s of [-1, 1]) post(b, s * 4.73, 1.3, 45 + i * 4)
-  }
-  roof(b, 0, 6.5, 73, 11, 10, 3, true)
-  for (const i of [-1, 1])
-    for (const j of [-1, 1]) {
-      b.tube(i * 3.6, 3.8, 73 + j * 3.4, 0.24, 0.28, 5.2, 0xab2928)
-      b.block(i * 3.6, 73 + j * 3.4, 0.56, 0.56, 6.5)
-    }
+  seaFort(b)
 }
 
 function highlands(b) {
-  castle(b)
+  const cottage = (b, x, y, z, w, d, floors = 2) => house(b, x, y, z, w, d, floors, { snow: true, reach: 0.4 })
+  stronghold(b)
   for (const s of [-1, 1]) {
     for (let z of [-31, -12, 9]) {
       cottage(b, 103 + s * 12, 2.7, z, 9, 8, z === -31 ? 3 : 2)
@@ -237,8 +227,8 @@ export function makeWorld() {
     [-95, -10],
     [-98, 5],
     [-101, 19],
-    [-90, 21],
-    [-79, 13],
+    [-101, 12],
+    [-72, 13],
     [-77, -14],
     [-68, 17],
     [-72, -2],
@@ -249,7 +239,8 @@ export function makeWorld() {
   for (let x of [-100, -88, -75]) {
     post(b, x + 4, 3.6, -20)
   }
-  gate(b, -88, 3.6, -12)
+  archway(b, -88, 3.6, -12, 0.95, { stone: 0xf2e8d2, roof: 0x5f7d5c, house: 2 })
+  manor(b)
   for (let x = bounds.west; x <= bounds.east + 24; x += 42) {
     cliff(b, x, bounds.north - 58, rand(57, 88), rand(18, 49), true)
     cliff(b, x, bounds.south + 49, rand(47, 83), rand(26, 86))
@@ -286,6 +277,7 @@ export function makeWorld() {
   ])
     updates.push(boat(b, x, z, 1.13, boats))
   countryside(b, updates)
+  buildCastles(b, updates, ground)
   caveEntrance(b)
   buildBenches(b, -1)
   b.finish()
