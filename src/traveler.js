@@ -139,7 +139,7 @@ const SEATS = {
   cushion: { top: 0.49, floor: 0.25, feet: [0.6, 0.52], stand: 0.56, splay: 0.1 },
 }
 const UP = new T.Vector3(0, 1, 0)
-const SIT_TIME = 1.35, RISE_TIME = 1.1
+const SIT_TIME = 1.35, RISE_TIME = 1.1, MOUNT_TIME = 1.5
 
 function drawEmblem(c, kind, cx, cy, r, ink) {
   c.save()
@@ -235,6 +235,23 @@ function pushCapsule(v, ax, ay, az, bx, by, bz, rA, rB, preferUp, weight) {
   }
 }
 
+// Lift cloth out of the saddle and the barrel of the horse below it.
+function clearHorse(v, top, gap) {
+  const ry = 0.37 + gap, rx = 0.315 + gap, cy = top - 0.37
+  const dx = v.x / rx, dy = (v.y - cy) / ry, d = Math.hypot(dx, dy)
+  if (d >= 1) return
+  if (v.y > cy + 0.1) v.y = cy + ry * Math.sqrt(max(0, 1 - dx * dx))
+  else v.x = (v.x < 0 ? -1 : 1) * rx * Math.sqrt(max(0, 1 - dy * dy))
+}
+
+// Cloth lying across the horse's back falls down its sides past the edge.
+function overBack(v) {
+  const beyond = abs(v.x) - 0.23
+  if (beyond <= 0) return
+  v.x = (v.x < 0 ? -1 : 1) * (0.23 + 0.3 * beyond)
+  v.y -= 0.95 * beyond
+}
+
 function skirt(parent, material, shape, { yTop, length, rTop, rBot, sx, sz, follow, flare, isGown = false, wornWithGown = false }) {
   const heightSegs = isGown ? 14 : length > 0.25 ? 10 : 6
   const geometry = new T.CylinderGeometry(rTop, rBot, length, shape.crowd ? 28 : 48, heightSegs, true)
@@ -261,17 +278,27 @@ function skirt(parent, material, shape, { yTop, length, rTop, rBot, sx, sz, foll
   const vLeft = new T.Vector3()
   const turnR = new T.Matrix4()
   const turnL = new T.Matrix4()
+  const rideR = new T.Matrix4()
+  const rideL = new T.Matrix4()
+  const shinR = new T.Vector3()
+  const shinL = new T.Vector3()
   const turn = new T.Euler(0, 0, 0, 'XZY')
   const short = !isGown && !wornWithGown
 
   function update(state) {
     const {
       pose, F, trail, t, spread, strideSpread,
-      benchW, cushionW, sitW, rKnee, rAnkle, rHeel, lKnee, lAnkle, lHeel,
+      benchW, cushionW, sitW, rideW, rideTop, breeze, rKnee, rAnkle, rHeel, lKnee, lAnkle, lHeel,
     } = state
     const hipR = pose.r.hipX
     const hipL = pose.l.hipX
     const seatedTotal = clamp(benchW + cushionW + sitW, 0, 1)
+    if (rideW > 0.001) {
+      rideR.makeRotationFromEuler(turn.set(pose.r.hipX, pose.r.hipY, pose.r.hipZ))
+      rideL.makeRotationFromEuler(turn.set(pose.l.hipX, pose.l.hipY, pose.l.hipZ))
+      shinR.subVectors(rAnkle, rKnee).normalize()
+      shinL.subVectors(lAnkle, lKnee).normalize()
+    }
     const layerOut = wornWithGown && !isGown ? 0.022 : 0
     const pad = isGown ? 0.016 : wornWithGown ? 0.038 : 0.018
     const rHipX = F.hipW, lHipX = -F.hipW
@@ -384,16 +411,39 @@ function skirt(parent, material, shape, { yTop, length, rTop, rBot, sx, sz, foll
         vPos.lerp(vSeat, seatedTotal)
       }
 
+      if (rideW > 0.001) {
+        // Astride: cloth parts over the saddle, follows each leg down its outer
+        // side, and spreads over the horse's back behind.
+        const held = min(d, 0.4), hang = d - held
+        const lie = (out, turned, shin, hipX, s) => {
+          out.set((x0 - hipX) * (1 + 0.12 * h) + s * layerOut, yTop - held - HIP_JOINT, z0 * (1 + 0.1 * h)).applyMatrix4(turned)
+          out.x += hipX + shin.x * hang * 0.5 + s * 0.05 * hang
+          out.y += HIP_JOINT - hang * 0.94
+          out.z += shin.z * hang * 0.7 + breeze * hang * 0.5
+        }
+        lie(vLap, rideR, shinR, rHipX, 1)
+        lie(vLeft, rideL, shinL, lHipX, -1)
+        vLap.lerp(vLeft, 1 - smooth(wR))
+        const rear = smooth((z0 / rBase - 0.05) / 0.7) * smooth(d / 0.12)
+        vSeat.set(x0 * (1 + 1.1 * h), max(y0, rideTop + 0.02 + 0.05 * smooth((d - 0.2) / 0.3)), z0 + min(0.5, 0.62 * d) * smooth(d / 0.3))
+        overBack(vSeat)
+        vLap.lerp(vSeat, rear)
+        clearHorse(vLap, rideTop, 0.012 + layerOut + (wornWithGown ? 0.004 : 0))
+        const carried = smooth(d / 0.07)
+        vLap.set(x0 + (vLap.x - x0) * carried, y0 + (vLap.y - y0) * carried, z0 + (vLap.z - z0) * carried)
+        vPos.lerp(vLap, rideW)
+      }
+
       // Capsule push-out against both thighs & shins so knees/legs never pierce cloth.
       const colW = smooth(h * 20)
       if (colW > 0.01) {
         const preferUp = seatedTotal > 0.25 && frontW > 0.25
-        if (short) pushCapsule(vPos, 0.05, -0.05, 0.01, -0.05, -0.05, 0.01, 0.108, 0.108, false, colW * (1 - benchW))
+        if (short) pushCapsule(vPos, 0.05, -0.05, 0.01, -0.05, -0.05, 0.01, 0.108, 0.108, false, colW * (1 - benchW) * (1 - rideW))
         pushCapsule(vPos, rHipX, HIP_JOINT, 0, rKnee.x, rKnee.y, rKnee.z, F.thigh[0] + pad, F.thigh[1] + pad, preferUp, colW)
         pushCapsule(vPos, lHipX, HIP_JOINT, 0, lKnee.x, lKnee.y, lKnee.z, F.thigh[0] + pad, F.thigh[1] + pad, preferUp, colW)
         pushCapsule(vPos, rKnee.x, rKnee.y, rKnee.z, rAnkle.x, rAnkle.y, rAnkle.z, F.calf[0] + pad, F.calf[1] * 1.15 + pad, false, colW)
         pushCapsule(vPos, lKnee.x, lKnee.y, lKnee.z, lAnkle.x, lAnkle.y, lAnkle.z, F.calf[0] + pad, F.calf[1] * 1.15 + pad, false, colW)
-        if (isGown && seatedTotal < 0.5) {
+        if (isGown && seatedTotal < 0.5 && rideW < 0.5) {
           const heelW = colW * (1 - seatedTotal)
           pushCapsule(vPos, rAnkle.x, rAnkle.y, rAnkle.z, rHeel.x, rHeel.y, rHeel.z, F.calf[1] * 1.15 + pad, 0.058 + pad, false, heelW)
           pushCapsule(vPos, lAnkle.x, lAnkle.y, lAnkle.z, lHeel.x, lHeel.y, lHeel.z, F.calf[1] * 1.15 + pad, 0.058 + pad, false, heelW)
@@ -926,6 +976,41 @@ export function traveler(options = {}) {
     restArms(P, kind)
   }
 
+  // Astride a horse: feet in the stirrups, weight down through the heels, the
+  // left hand on the reins and the lantern held clear in the right.
+  function ridePose(P) {
+    const k = 1 / F.scale, fast = smooth((mount.speed - 5) / 4)
+    const trot = smooth((mount.speed - 2.2) / 1) * (1 - fast)
+    const beat = mount.beat * 2 * pi
+    const rise = trot * 0.055 * max(0, sin(beat)) + fast * (0.055 + 0.015 * sin(beat))
+    P.bodyX = mount.x * k
+    P.bodyY = (mount.y + 0.105 + rise) * k - HIP_HEIGHT - HIP_JOINT
+    P.bodyZ = (mount.z - 0.03 * fast) * k
+    P.bodyPitch = P.bodyRoll = 0
+    // Tip forward with the pace, and stay upright when the horse pitches.
+    const tip = 0.05 + 0.08 * trot + 0.34 * fast + clamp(mount.lean, -0.3, 0.5) * 0.45
+    const follow = 0.035 * sin(beat * (fast > 0.5 ? 1 : 2) + 0.8) * smooth(mount.speed / 1.2)
+    P.pelvisX = -tip * 0.55 + follow
+    P.spineX = -tip * 0.3 - follow * 1.4
+    P.chestX = -tip * 0.15
+    P.pelvisY = P.spineY = P.chestY = P.chestZ = 0
+    P.pelvisZ = mount.roll * 0.5
+    P.spineZ = -mount.roll * 0.3
+    P.neckX = tip * 0.42
+    P.headX = tip * 0.3 + lookPitch * 0.6
+    P.headY = clamp(lookYaw * 0.8, -0.7, 0.7)
+    P.headZ = 0
+    for (const [name, s] of [['r', 1], ['l', -1]]) {
+      placeFoot(P, name, {
+        x: (mount.x + s * 0.372) * k, y: (mount.y - 0.61) * k, z: (mount.z - 0.13 + 0.05 * fast) * k,
+        pitch: 0.12, roll: 0, yaw: -s * 0.3, knee: -s * 0.55,
+      }, F.hipW)
+    }
+    const give = 0.07 * sin(beat * 2 + 0.6) * smooth(mount.speed / 1.5), S = P.l, L = P.r
+    Object.assign(S, { shX: 0.42 + 0.3 * fast + tip * 0.5 + give, shY: 0, shZ: 0.2, elX: 1.22 - 0.3 * fast - give, elY: 0.2, wrX: 0.05, wrY: 0, wrZ: 0, fingerCurl: 0.95 })
+    Object.assign(L, { shX: 0.34 + tip * 0.7 + give * 0.4, shY: 0, shZ: 0.42, elX: 1.12 - give, elY: 0, wrX: 0, wrY: 0, wrZ: 0, fingerCurl: 0.95 })
+  }
+
   function emotePose(P, kind, t) {
     const r = P.r,
       l = P.l
@@ -999,6 +1084,8 @@ export function traveler(options = {}) {
         S.ankleX = 0.1
       }
       restArms(P, kind)
+    } else if (kind === 'ride') {
+      ridePose(P)
     } else if (SEATS[kind]) {
       seatPose(P, kind, clamp(emoteT / SIT_TIME, 0, 1), false)
     } else if (kind === 'lantern') {
@@ -1038,6 +1125,9 @@ export function traveler(options = {}) {
       J.thumb.rotation.set(curl * 0.18, J.s * curl * 0.3, -J.s * curl * 0.35)
     }
   }
+
+  const mount = { x: 0, y: 1.55, z: 0, lean: 0, roll: 0, speed: 0, beat: 0 }
+  const grip = new T.Vector3()
 
   function update(t, dt, speed = 0, jumping = false, swimming = false, nextEmote = null, footstep = null) {
     if (lastT !== null && (dt === undefined || dt === null)) dt = t - lastT
@@ -1188,7 +1278,7 @@ export function traveler(options = {}) {
     }
 
     // Emotes and seated poses fade in from whatever the body was doing.
-    const isSeat = (k) => k === 'bench' || k === 'cushion' || k === 'sit'
+    const isSeat = (k) => k === 'bench' || k === 'cushion' || k === 'sit' || k === 'ride'
     const wanted = jumping || swimming ? null : nextEmote || null
     if (wanted !== emote) {
       copyPose(from, pose)
@@ -1196,7 +1286,7 @@ export function traveler(options = {}) {
       // Taking or leaving a seat moves the root in one frame. Carry the body over
       // from where it was, so it steps across instead of jumping.
       stepped = 0
-      if (SEATS[wanted] || SEATS[prevSeat]) {
+      if (SEATS[wanted] || SEATS[prevSeat] || wanted === 'ride' || prevSeat === 'ride') {
         moved.copy(lastSpot).sub(root.position)
         if (moved.length() < 3.5) {
           moved.applyAxisAngle(UP, -root.rotation.y).divideScalar(F.scale)
@@ -1209,14 +1299,31 @@ export function traveler(options = {}) {
       emote = wanted
       emoteT = 0
       fade = 0
-      fadeTime = SEATS[wanted] ? 0.3 + 0.12 * stepped : wanted === 'sit' ? 0.8 : SEATS[prevSeat] && stepped < 1.2 ? RISE_TIME : prevSeat ? 0.6 + 0.15 * stepped : 0.38
+      fadeTime = wanted === 'ride' || prevSeat === 'ride' ? MOUNT_TIME : SEATS[wanted] ? 0.3 + 0.12 * stepped : wanted === 'sit' ? 0.8 : SEATS[prevSeat] && stepped < 1.2 ? RISE_TIME : prevSeat ? 0.6 + 0.15 * stepped : 0.38
     }
     emoteT += dt
     // Walking off hurries the last part of standing up.
     fade = min(1, fade + (dt / fadeTime) * (prevSeat && !isSeat(emote) && sp > 0.4 ? 1.9 : 1))
+    const vaulting = fade < 1 && (emote === 'ride' || prevSeat === 'ride')
     copyPose(target, base)
     if (emote) emotePose(target, emote, t)
-    if (fade < 1) blendPose(copyPose(pose, from), target, smooth(fade))
+    if (vaulting) {
+      // Up on the stirrup, over the horse's back, then down into the saddle;
+      // getting down runs the same way in reverse.
+      const up = emote === 'ride', q = up ? fade : 1 - fade
+      const low = up ? from : target, high = up ? target : from
+      blendPose(copyPose(pose, low), high, smooth((q - 0.3) / 0.7))
+      const rise = smooth(q / 0.62), over = smooth((q - 0.38) / 0.5), swing = sin(pi * clamp((q - 0.3) / 0.65, 0, 1))
+      pose.bodyY = low.bodyY + (high.bodyY - low.bodyY) * rise + 0.12 * swing
+      pose.bodyX = low.bodyX + (high.bodyX - low.bodyX) * over
+      pose.bodyZ = low.bodyZ + (high.bodyZ - low.bodyZ) * over
+      pose.pelvisX -= 0.45 * swing
+      pose.neckX += 0.25 * swing
+      pose.r.hipX -= 0.75 * swing
+      pose.r.hipZ += 0.95 * swing
+      pose.r.kneeX -= 0.35 * swing
+      pose.l.shX += 0.5 * swing
+    } else if (fade < 1) blendPose(copyPose(pose, from), target, smooth(fade))
     else copyPose(pose, target)
     if (fade < 1 && !emote && SEATS[prevSeat] && stepped < 1.2) {
       copyPose(act, target)
@@ -1225,7 +1332,7 @@ export function traveler(options = {}) {
       act.bodyY += moved.y
       act.bodyZ += moved.z
       blendPose(copyPose(pose, act), target, smooth((fade - 0.62) / 0.38))
-    } else if (fade < 1 && prevSeat && !isSeat(emote)) {
+    } else if (fade < 1 && !vaulting && prevSeat && !isSeat(emote)) {
       // Weight goes over the feet before the legs straighten.
       const lean = sin(pi * fade) * 0.36
       pose.pelvisX -= lean
@@ -1234,7 +1341,7 @@ export function traveler(options = {}) {
       pose.r.hipX += lean
       pose.l.hipX += lean
     }
-    if (fade < 1 && stepped > 0.3 && (isSeat(emote) || stepped >= 1.2)) {
+    if (fade < 1 && !vaulting && stepped > 0.3 && (isSeat(emote) || stepped >= 1.2)) {
       // One stride with each foot covers the distance.
       const stride = min(1, stepped)
       for (const [S, w] of [[pose.r, sin(pi * clamp(fade * 1.8 - 0.1, 0, 1))], [pose.l, sin(pi * clamp(fade * 1.8 - 0.7, 0, 1))]]) {
@@ -1254,8 +1361,11 @@ export function traveler(options = {}) {
     const benchW = (emote === 'bench' ? fSeat : 0) + (fade < 1 && prevSeat === 'bench' ? 1 - fSeat : 0)
     const cushionW = (emote === 'cushion' ? fSeat : 0) + (fade < 1 && prevSeat === 'cushion' ? 1 - fSeat : 0)
     const sitW = (emote === 'sit' ? fSeat : 0) + (fade < 1 && prevSeat === 'sit' ? 1 - fSeat : 0)
+    const rideW = (emote === 'ride' ? smooth((fade - 0.45) / 0.5) : 0) + (fade < 1 && prevSeat === 'ride' ? 1 - smooth(fade / 0.5) : 0)
     const seated = clamp(benchW + cushionW + sitW, 0, 1)
-    const seatKind = isSeat(emote) ? emote : (seated > 0.01 ? prevSeat : null)
+    const breeze = rideW * smooth(mount.speed / 10)
+    const rideTop = (mount.y + 0.015) / F.scale - (HIP_HEIGHT + pose.bodyY)
+    const seatKind = isSeat(emote) && emote !== 'ride' ? emote : (seated > 0.01 ? prevSeat : null)
 
     updateHair?.({
       headX: pose.headX,
@@ -1296,6 +1406,9 @@ export function traveler(options = {}) {
       benchW,
       cushionW,
       sitW,
+      rideW,
+      rideTop,
+      breeze,
       rKnee: rKneePos,
       rAnkle: rAnklePos,
       rHeel: rHeelPos,
@@ -1311,7 +1424,8 @@ export function traveler(options = {}) {
       cloakPivot.rotation.set(pivotX * (1 - swimW), -pose.spineY * 0.5, 0)
       const wTop = female ? 0.34 : 0.38
       const wBot = L > 1 ? 0.64 : 0.5
-      const flow = (0.3 + 0.7 * run) * walkW + airW * 0.4 + swimMove * 0.3
+      const flow = (0.3 + 0.7 * run) * walkW * (1 - rideW) + airW * 0.4 + swimMove * 0.3 + breeze * 0.95
+      const backY = (mount.y + 0.03) / F.scale - (HIP_HEIGHT + pose.bodyY + 0.47)
       const bowClear = max(0, -lean - 0.1) * (1 - seated)
       const tunicMoveClear = (0.065 + 0.36 * trail + 0.18 * strideSpread) * (1 - seated)
       const cloakRootY = HIP_HEIGHT + pose.bodyY + 0.47
@@ -1360,6 +1474,18 @@ export function traveler(options = {}) {
           y += (sy / seated - y) * seated
           z += (sz / seated - z) * seated
         }
+        if (rideW > 0.001) {
+          // Falls behind the saddle and over the horse's flanks.
+          const excess = max(0, backY - y), far = z + excess * 0.85 + 0.05 * v
+          tmpV.set(x * (1 + 0.5 * v), y, far)
+          if (excess > 0) {
+            tmpV.y = backY + 0.07 * smooth((far - 0.2) / 0.25) - 0.12 * smooth((far - 0.75) / 0.4)
+            overBack(tmpV)
+          }
+          x += (tmpV.x - x) * rideW
+          y += (tmpV.y - y) * rideW
+          z += (tmpV.z - z) * rideW
+        }
         position.setXYZ(i, x, y, z)
       }
       position.needsUpdate = true
@@ -1369,7 +1495,7 @@ export function traveler(options = {}) {
     const bowLean = max(0, -(pose.pelvisX + pose.spineX + pose.chestX)) * (1 - seated)
     tails.forEach((tail, k) => {
       const { position, uv } = tail.geometry.attributes
-      const flow = walkW * (0.4 + 0.6 * run) + airW * 0.5
+      const flow = walkW * (0.4 + 0.6 * run) * (1 - rideW) + airW * 0.5 + breeze
       for (let i = 0; i < position.count; i++) {
         const u = uv.getX(i) - 0.5,
           v = 1 - uv.getY(i)
@@ -1388,6 +1514,9 @@ export function traveler(options = {}) {
 
     // The lantern hangs from the hand and swings like a pendulum.
     root.updateWorldMatrix(true, true)
+    sides.l.wrist.getWorldPosition(grip)
+    root.getWorldQuaternion(qRoot)
+    grip.sub(root.position).applyQuaternion(qInverse.copy(qRoot).invert())
     lantern.getWorldPosition(tmpV)
     if (handReady && dt > 0) handVel.subVectors(tmpV, lastHand).divideScalar(dt)
     else handVel.set(0, 0, 0)
@@ -1418,7 +1547,13 @@ export function traveler(options = {}) {
     skeleton.dispose()
   }
   update(0, 0)
-  return { root, head, shadow, update, dispose, avatar: look }
+  return {
+    root, head, shadow, update, dispose, avatar: look,
+    /** Where the saddle is, from the horse, before updating with the 'ride' pose. */
+    ride: (seat) => Object.assign(mount, seat),
+    /** The hand on the reins, from the traveler's own spot, once settled. */
+    rein: () => (emote === 'ride' && fade === 1 ? grip : null),
+  }
 }
 
 const newPoseZero = newPose()

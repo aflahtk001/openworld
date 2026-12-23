@@ -51,6 +51,7 @@ export function createNetwork({
   onVoiceSignal,
   onBoatState,
   onBoatMoved,
+  onHorseState,
   onWorldFestival,
   onWorldEvent,
   onChat,
@@ -146,6 +147,7 @@ export function createNetwork({
   let clockBase = Date.now() - performance.now()
   let bestLatency = Infinity
   let supportsFireworks = false
+  let supportsHorses = false
   function calibrate(start, stamp) {
     const end = performance.now()
     if (Number.isFinite(stamp) && end - start <= bestLatency) {
@@ -177,6 +179,7 @@ export function createNetwork({
     if (!res.ok) return res
     // A server with fireworks always returns a snapshot, even when no batches are active.
     supportsFireworks = Array.isArray(res.fireworks)
+    supportsHorses = Array.isArray(res.horses)
     bestLatency = Infinity
     calibrate(start, res.serverTime)
     sampleClock()
@@ -188,6 +191,7 @@ export function createNetwork({
       iceServers: Array.isArray(res.iceServers) ? res.iceServers : null,
       players: Array.isArray(res.players) ? res.players : [],
       boats: Array.isArray(res.boats) ? res.boats : [],
+      horses: Array.isArray(res.horses) ? res.horses : [],
       festival: res.festival ?? null,
       worldEvent: res.worldEvent ?? null,
       profile: res.profile ?? null,
@@ -215,6 +219,7 @@ export function createNetwork({
             iceServers: res.iceServers,
             players: res.players,
             boats: res.boats,
+            horses: res.horses,
             festival: res.festival,
             worldEvent: res.worldEvent,
             profile: res.profile,
@@ -258,6 +263,7 @@ export function createNetwork({
     socket.on('voice:signal', (data) => onVoiceSignal?.(data))
     socket.on('boat:state', (boat) => onBoatState?.(boat))
     socket.on('boat:moved', (data) => onBoatMoved?.(data))
+    socket.on('horse:state', (horse) => onHorseState?.(horse))
     socket.on('world:festival', (data) => onWorldFestival?.(data))
     socket.on('world:event', (data) => onWorldEvent?.(data))
     socket.on('chat:message', (msg) => onChat?.(msg))
@@ -434,6 +440,19 @@ export function createNetwork({
     return emitWithAck('boat:disembark', { boatId }, 'Could not disembark.')
   }
 
+  function mountHorse(horseId, { x, z, rotY }, state) {
+    if (!socket?.connected || !joined) return Promise.resolve({ ok: false, error: 'Not connected to server.' })
+    if (!supportsHorses) return Promise.resolve({ ok: false, error: 'Restart the server to ride horses.' })
+    sendMove(state, true)
+    return emitWithAck('horse:mount', { horseId, x, z, rotY }, 'Could not mount the horse.')
+  }
+
+  function dismountHorse(at, stand = null) {
+    if (!socket?.connected || !joined) return
+    clearMoveTimer()
+    socket.emit('horse:dismount', { x: at.x, z: at.z, rotY: at.rotY, stand })
+  }
+
   function sendLanternLit(index) {
     if (!socket || !socket.connected || !joined) return
     socket.emit('lantern:lit', { index })
@@ -544,6 +563,8 @@ export function createNetwork({
     boardBoat,
     sendBoatMove,
     disembarkBoat,
+    mountHorse,
+    dismountHorse,
     sendLanternLit,
     startWorldEvent,
     sendChat,

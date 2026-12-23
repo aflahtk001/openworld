@@ -340,7 +340,7 @@ function drawMap(canvas, player, yaw, progress, walls, remotes = [], event = nul
     c.lineWidth = 1.5
     c.fill()
     c.stroke()
-    const tag = indoors ? ' [Indoors]' : r.boatId !== null && r.boatId !== undefined ? ' [Boat]' : ''
+    const tag = indoors ? ' [Indoors]' : r.boatId !== null && r.boatId !== undefined ? ' [Boat]' : Number.isInteger(r.horseId) ? ' [Riding]' : ''
     const label = (r.name || 'Traveler') + tag
     c.font = '600 9.5px Nunito, Arial, sans-serif'
     c.textAlign = 'center'
@@ -488,7 +488,9 @@ export function interfacePanels({
             ? ' [Indoors]'
             : r.boatId !== null && r.boatId !== undefined
               ? ' [Boat]'
-              : ''
+              : Number.isInteger(r.horseId)
+                ? ' [Riding]'
+                : ''
         const pin = document.createElement('button')
         pin.type = 'button'
         pin.className = 'pin player-pin'
@@ -512,7 +514,7 @@ export function interfacePanels({
       <p>${complete ? 'All seven spirits have returned. Their lights now shine above King’s Landing. Explore freely or revisit the islands from your map.' : 'Follow the gold diamond to find the seven spirit lanterns. Some are hidden inside buildings.'}</p>
       <div class="instructions">
         <span>Move</span><b>W A S D</b><span>Look around</span><b>Drag or arrow keys</b>
-        <span>Run · Jump</span><b>Shift · Space</b><span>Enter · Collect · Sail</span><b>E</b>
+        <span>Run · Jump</span><b>Shift · Space</b><span>Enter · Collect · Sail · Ride</span><b>E</b>
         <span>Sit by a bench · Stand up</span><b>E</b>
         <span>Zoom camera</span><b>Scroll</b><span>Map and teleport</span><b>M</b>
         <span>Sound · Pause</span><b>F · Esc</b>

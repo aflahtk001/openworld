@@ -23,6 +23,8 @@ import { basinAt, lakeArrival, waterLevel } from './headwaters.js'
 import { nearbySeating, seats } from './seating.js'
 import { avatarKey, sanitizeAvatar } from './avatar.js'
 import { wardrobe, saveAvatar } from './wardrobe.js'
+import { GALLOP, TROT, steer } from './horseGait.js'
+import { stable } from './stable.js'
 
 const $ = (id) => document.getElementById(id)
 const canvas = $('world')
@@ -64,6 +66,7 @@ let area = outside
 area.scene.add(hero.root, hero.shadow)
 const player = V(home.x, ground(home.x, home.z), home.z)
 const sea = sailing(outside, hero, player)
+const herd = stable(outside.scene, outside.walls)
 const focus = player.clone()
 let zoom = 7.45
 let boomLength = zoom
@@ -84,7 +87,7 @@ const held = new Set()
 const stick = { x: 0, y: 0 }
 const drag = { id: null, x: 0, y: 0 }
 const floor = (x, z) => (area === outside ? ground(x, z) : area.floor?.(x, z) ?? 0)
-const swimming = () => room < 0 && !sea.active && player.y < waterLevel(player.x, player.z)
+const swimming = () => room < 0 && !sea.active && !riding && player.y < waterLevel(player.x, player.z)
 const rooms = new Map()
 const remotePlayers = new Map()
 const boatStates = new Map()
@@ -122,7 +125,11 @@ let room = -1,
   currentHeroAvatar = null,
   sharedLanterns = [],
   currentWorldEvent = null,
-  boatActionPending = false
+  boatActionPending = false,
+  // The horse under the player: { horse, speed, rotY, turn, tilt, since, seat }.
+  riding = null,
+  horsePending = false,
+  dismounting = 0
 const progress = { found: [], visited: ['King’s Landing'] }
 const key = 'lanterns-progress-v1'
 try {
@@ -170,6 +177,8 @@ function setPanorama(view) {
 function teleport(index, location, heading = 0) {
   stop()
   clearSeat()
+  dismount(false)
+  dismounting = 0
   if (panorama) setPanorama(null)
   if (sea.active) {
     const bid = sea.boatId
@@ -299,6 +308,8 @@ function applyHeroAvatar(nextAvatar) {
   hero.shadow = next.shadow
   hero.update = next.update
   hero.dispose = next.dispose
+  hero.ride = next.ride
+  hero.rein = next.rein
   parent.add(hero.root, hero.shadow)
 }
 
@@ -337,7 +348,7 @@ function triggerEmoteOrReaction(emote, reaction) {
     if (joinedOnline) network.sendEmote(null, reaction)
     return
   }
-  if (!emote || seatRequest) return
+  if (!emote || seatRequest || riding) return
   if (localSeat) {
     standUp()
     if (emote === 'sit') return
@@ -369,6 +380,88 @@ function getLocalState() {
     boatId: sea.active && sea.boatId >= 0 ? sea.boatId : null,
     seat: sea.active ? sea.seat : -1,
   }
+}
+
+// Get into the saddle. Online, the server decides who has the horse.
+async function mount(horse) {
+  if (riding || horsePending || horse.rider !== null) return
+  if (joinedOnline) {
+    horsePending = true
+    const result = await network.mountHorse(horse.id, horse, getLocalState())
+    horsePending = false
+    if (!result?.ok) return notify(result?.error || 'Could not mount the horse.')
+    if (room >= 0 || sea.active || localSeat) return network.dismountHorse(horse)
+  }
+  stop()
+  setLocalEmote(null)
+  herd.take(horse.id, 'self')
+  riding = { horse, speed: 0, rotY: horse.rotY, turn: 0, tilt: herd.tiltAt(horse.x, horse.z, horse.rotY), since: 0, seat: null }
+  velocity = currentSpeed = 0
+  air = false
+  player.set(horse.x, floor(horse.x, horse.z), horse.z)
+  hero.root.rotation.y = horse.rotY
+  herd.body(horse).root.position.copy(player)
+  resetCamera(-horse.rotY, 0.2)
+  if (!localStorage.getItem('lanterns-rode-v1')) {
+    localStorage.setItem('lanterns-rode-v1', '1')
+    notify('Hold Shift to gallop  ·  Space to jump')
+  }
+  if (joinedOnline) refreshOnlinePlayers()
+}
+
+function dismount(step = true) {
+  if (!riding) return
+  const { horse, rotY } = riding
+  const at = { x: player.x, z: player.z, rotY }
+  riding = null
+  herd.leave(horse.id, at, elapsed)
+  velocity = currentSpeed = 0
+  let stand = null
+  if (step) {
+    stand = herd.besideSpot(at.x, at.z, rotY, (x, z) =>
+      inBounds(x, z) && !blocked(area.walls, x, player.y, z) && abs(floor(x, z) - player.y) < 0.8 && !bridgeRails(x, z, player.y))
+    player.set(stand.x, floor(stand.x, stand.z), stand.z)
+    dismounting = 1.15
+    air = false
+  }
+  nearby = null
+  $('use').hidden = true
+  if (joinedOnline) {
+    network.dismountHorse(at, stand)
+    if (step) network.sendMove(getLocalState(), true)
+    refreshOnlinePlayers()
+  }
+}
+
+function applyHorseState(state) {
+  const horse = herd.horses[state?.id]
+  if (!horse) return
+  const self = network.getSelfId()
+  if (state.riderId != null && state.riderId === self) return
+  if (riding?.horse === horse) {
+    // Our own release echoes back only after we have already let go.
+    if (state.riderId == null) return
+    riding = null
+    notify('Someone else took this horse.')
+  }
+  for (const remote of remotePlayers.values()) if (remote.horseId === horse.id && remote.id !== state.riderId) remote.horseId = null
+  if (state.riderId == null) {
+    herd.leave(horse.id, state.home ? null : state, elapsed)
+    const remote = remotePlayers.get(state.stand?.id)
+    if (remote) {
+      remote.pos.set(state.stand.x, ground(state.stand.x, state.stand.z), state.stand.z)
+      remote.targetPos.copy(remote.pos)
+      remote.speed = 0
+    }
+    return
+  }
+  herd.take(horse.id, state.riderId)
+  const remote = remotePlayers.get(state.riderId)
+  if (!remote) return
+  remote.horseId = horse.id
+  remote.pos.set(state.x, ground(state.x, state.z), state.z)
+  remote.targetPos.copy(remote.pos)
+  remote.rotY = remote.targetRotY = state.rotY
 }
 
 function seatingHere() {
@@ -483,6 +576,7 @@ function addOrUpdateRemote(p) {
       boatId: remoteBoatId ?? null,
       seat: remoteSeat ?? -1,
       seatId: p.seatId ?? null,
+      horseId: Number.isInteger(p.horseId) ? p.horseId : null,
       emote: p.emote ?? null,
       emoteUntil: p.emote && TIMED_EMOTES.has(p.emote) ? performance.now() + 2600 : 0,
       voice: voiceState,
@@ -503,6 +597,7 @@ function addOrUpdateRemote(p) {
   }
   if (remoteBoatId !== undefined) existing.boatId = remoteBoatId
   if (remoteSeat !== undefined) existing.seat = remoteSeat
+  if (p.horseId !== undefined) existing.horseId = Number.isInteger(p.horseId) ? p.horseId : null
   const changedSeat = (p.seatId ?? null) !== existing.seatId
   existing.seatId = p.seatId ?? null
   existing.targetPos.set(x, y, z)
@@ -528,6 +623,7 @@ function addOrUpdateRemote(p) {
 function removeRemote(id) {
   const remote = remotePlayers.get(id)
   if (!remote) return
+  if (herd.horses[remote.horseId]?.rider === id) herd.leave(remote.horseId, { x: remote.pos.x, z: remote.pos.z, rotY: remote.rotY }, elapsed)
   remote.avatar.dispose()
   remotePlayers.delete(id)
 }
@@ -720,7 +816,7 @@ function applyProfile(profile, reconnected = false) {
   }
 }
 
-function applyWelcome({ id, iceServers, players, boats, festival, worldEvent, profile, reconnected = false }) {
+function applyWelcome({ id, iceServers, players, boats, horses, festival, worldEvent, profile, reconnected = false }) {
   joinedOnline = true
   voice.setIceServers(iceServers)
   const activeIds = new Set()
@@ -739,6 +835,19 @@ function applyWelcome({ id, iceServers, players, boats, festival, worldEvent, pr
   }
   if (Array.isArray(boats)) {
     for (const b of boats) applyBoatState(b)
+  }
+  if (Array.isArray(horses)) {
+    // The server's list is complete: any horse it leaves out is at its post.
+    for (const h of herd.horses) if (h !== riding?.horse && !horses.some((s) => s?.id === h.id)) herd.leave(h.id, null)
+    for (const h of horses) applyHorseState(h)
+  }
+  if (riding) {
+    const { horse } = riding
+    network.mountHorse(horse.id, { x: player.x, z: player.z, rotY: riding.rotY }, getLocalState()).then((result) => {
+      if (result?.ok || riding?.horse !== horse) return
+      notify(result?.error || 'You lost your horse.')
+      dismount()
+    })
   }
   if (festival) applyWorldFestival(festival, true)
   if (worldEvent !== undefined) applyWorldEvent(worldEvent, true)
@@ -933,6 +1042,10 @@ const network = createNetwork({
     applyBoatState(boat)
     refreshOnlinePlayers()
   },
+  onHorseState: (horse) => {
+    applyHorseState(horse)
+    refreshOnlinePlayers()
+  },
   onBoatMoved: (data) => {
     if (!data || !Number.isInteger(data.boatId)) return
     const existing = boatStates.get(data.boatId)
@@ -971,6 +1084,8 @@ window.__lanterns = {
   getLocalState,
   teleport,
   collect,
+  herd,
+  getRiding: () => riding,
 }
 
 const fireworks = createFireworks(outside.scene, camera, player, music, network, () => joinedOnline, () => {
@@ -1167,7 +1282,7 @@ function updateQuest() {
           }
         },
       }
-    else if (boat && !air) {
+    else if (boat && !air && !riding) {
       const bid = sea.getBoatIndex(boat)
       const bState = boatStates.get(bid)
       const selfId = network.getSelfId()
@@ -1204,7 +1319,12 @@ function updateQuest() {
         },
       }
     }
-    doors.forEach((d, i) => {
+    if (!riding && !sea.active && !air && !horsePending && !dismounting) {
+      const horse = herd.nearest(player)
+      if (horse) action = { label: 'Ride horse', run: () => mount(horse) }
+    }
+    if (riding && !air) action = { label: 'Dismount', run: () => dismount() }
+    if (!riding) doors.forEach((d, i) => {
       if (distance(d) < 3.35) action = { label: 'Enter ' + d.name, run: () => teleport(i, { x: 0, z: 3.48 }) }
     })
     spiritsInWorld.forEach((show, i) => {
@@ -1253,7 +1373,7 @@ function updateQuest() {
       action = { label, run: sitDown }
     }
   }
-  if (!action && !seatRequest && room < 0 && !air && atPeak(player.x, player.z)) {
+  if (!action && !seatRequest && !riding && room < 0 && !air && atPeak(player.x, player.z)) {
     action = {
       label: panorama ? 'Return to trail' : 'Take in the view',
       run: () => setPanorama(panorama ? null : summit),
@@ -1269,6 +1389,13 @@ function updateQuest() {
 function jump() {
   if (air || frozen() || sea.active || panorama) return
   if (localSeat || seatRequest) standUp()
+  if (dismounting) return
+  if (riding) {
+    if (riding.since < MOUNTING || player.y < waterLevel(player.x, player.z) - 0.3) return
+    velocity = 5 + 1.6 * clamp(riding.speed / 7, 0, 1)
+    air = true
+    return
+  }
   velocity = 6.7
   air = true
 }
@@ -1405,8 +1532,65 @@ function footSpeed(across, running) {
   const turn = across / (Math.PI / 2)
   return turn < 1 ? ahead + (aside - ahead) * turn : aside + (behind - aside) * (turn - 1)
 }
+const MOUNTING = 1.4
+// A ridden horse follows the held direction, but turns and gathers speed like
+// an animal of its size. In first person the rider steers with left and right.
+function ride(dt, side, forward, running) {
+  riding.since += dt
+  const ready = riding.since > MOUNTING, length = ready ? min(1, hypot(side, forward)) : 0
+  const ownEyes = firstPerson && fpActive()
+  let heading = null, want = 0
+  if (length > 0.1) {
+    want = length * (running ? GALLOP : TROT)
+    if (ownEyes) {
+      if (drag.id === null) turnCamera(side * dt * 1.7, 0)
+      heading = -yaw
+      if (forward <= 0.1) want = 0
+    } else {
+      const input = Math.atan2(side, forward)
+      if (previousInput === null || (!stick.x && !stick.y && input !== previousInput)) movementBasis = yaw
+      previousInput = input
+      heading = -(movementBasis + input)
+      following = drag.id === null && elapsed >= manualUntil
+    }
+  } else previousInput = null
+  const depth = waterLevel(player.x, player.z) - player.y
+  if (depth > 0.35) want = min(want, 2.6)
+  // Steep climbs take the pace out of a gallop.
+  want *= clamp(1.12 - max(0, riding.tilt) * 1.5, 0.35, 1)
+  const next = air ? { ...riding, turn: 0 } : steer(riding, dt, { want, heading })
+  const x = player.x, z = player.z
+  Object.assign(riding, { speed: next.speed, rotY: next.rotY, turn: next.turn })
+  const step = riding.speed * dt
+  if (step > 0) walk(-sin(riding.rotY) * step, -cos(riding.rotY) * step, riding.rotY)
+  // Brought up short by a wall.
+  const went = hypot(player.x - x, player.z - z) / max(dt, 0.001)
+  if (went < riding.speed * 0.6) riding.speed = max(went, riding.speed - 30 * dt)
+  currentSpeed = riding.speed
+  riding.tilt = air ? riding.tilt : herd.tiltAt(player.x, player.z, riding.rotY)
+  hero.root.rotation.y = riding.rotY
+}
+// Pose a horse and the traveler on it.
+function poseRider(horse, avatar, dt, { pos, rotY, speed, turn, inAir, vy }) {
+  const model = herd.body(horse)
+  model.root.visible = true
+  model.root.position.copy(pos)
+  model.root.rotation.y = rotY
+  const loud = 1 - hypot(pos.x - player.x, pos.z - player.z) / 45
+  const seat = model.update(elapsed, dt, {
+    speed, turn, air: inAir, vy, tilt: herd.tiltAt(pos.x, pos.z, rotY), ridden: true, above: max(0, pos.y - ground(pos.x, pos.z)), hand: avatar.rein(),
+    onStep: loud > 0 ? () => music.hoof(speed, loud * loud) : null,
+  })
+  avatar.root.position.copy(pos)
+  avatar.root.rotation.y = rotY
+  avatar.shadow.visible = false
+  avatar.ride(seat)
+  avatar.update(elapsed, dt, 0, false, false, 'ride')
+  return seat
+}
 function move(dt) {
-  const inputFrozen = frozen() || area.hunt?.seized
+  dismounting = max(0, dismounting - dt)
+  const inputFrozen = frozen() || area.hunt?.seized || dismounting > 0
   const wasAirborne = air,
     startX = player.x,
     startZ = player.z
@@ -1432,6 +1616,7 @@ function move(dt) {
     setPanorama(null)
   }
   const running = held.has('ShiftLeft') || held.has('ShiftRight') || hypot(stick.x, stick.y) > 0.86
+  if (riding) ride(dt, side, forward, running)
   const input = Math.atan2(side, forward)
   const onFoot = !sea.active && !swimming()
   const ownEyes = firstPerson && fpActive()
@@ -1440,12 +1625,14 @@ function move(dt) {
   // How far the body travels from where it faces: people are slower sideways and backward.
   const across = ownEyes ? abs(input) : sidestep ? Math.PI / 2 : 0
   const maxSpeed = sea.active ? 12 : swimming() ? 4 : footSpeed(across, running)
-  const speed = moving ? maxSpeed * min(1, length) : 0
+  const speed = riding ? riding.speed : moving ? maxSpeed * min(1, length) : 0
   currentSpeed = sea.active ? 0 : speed
   if ((moving || air || sea.active) && localEmote) {
     setLocalEmote(null, true)
   }
-  if (moving) {
+  if (riding) {
+    // Steering is done; the camera and the ground below still apply.
+  } else if (moving) {
     // Keep a held direction steady in world space as the camera catches up.
     // Recomputing it from the following camera every frame would steer in circles.
     const keyboardTurn = !stick.x && !stick.y && input !== previousInput
@@ -1461,7 +1648,7 @@ function move(dt) {
   } else previousInput = null
   if (firstPerson && fpActive()) {
     following = false
-    hero.root.rotation.y = -yaw
+    if (!riding) hero.root.rotation.y = -yaw
   }
   if (following && drag.id === null) {
     const turn = angleDifference(-hero.root.rotation.y, yaw)
@@ -1494,6 +1681,10 @@ function move(dt) {
     velocity = 0
     player.y = y
   }
+  if (riding) {
+    riding.seat = poseRider(riding.horse, hero, dt, { pos: player, rotY: riding.rotY, speed, turn: riding.turn, inAir: air, vy: velocity })
+    return
+  }
   hero.root.position.copy(player)
   hero.shadow.visible = (room >= 0 || y >= waterLevel(player.x, player.z)) && !(firstPerson && fpActive())
   hero.shadow.position.set(player.x, y + 0.045, player.z)
@@ -1508,7 +1699,8 @@ function move(dt) {
     hero.update(elapsed, dt, pace, air, false, localEmote, music.footstep)
   } else hero.update(elapsed, dt, speed, air, swimming(), localEmote)
 }
-function walk(dx, dz) {
+// `facing` is given on horseback, where the horse's head and chest reach ahead.
+function walk(dx, dz, facing = null) {
   const onRail = room < 0 && bridgeRails(player.x, player.z, player.y)
   const limit = (x, z) =>
     area === outside
@@ -1516,8 +1708,15 @@ function walk(dx, dz) {
       : area.contains
         ? area.contains(x, z)
         : abs(x) < 7.3 && abs(z) < 8.3
+  const reachX = facing === null ? 0 : -sin(facing) * 1.05, reachZ = facing === null ? 0 : -cos(facing) * 1.05
+  const except = riding ? riding.horse.id : -1
+  const chest = (x, z) => blocked(area.walls, x + reachX, player.y, z + reachZ, 0.42)
+  const animal = (x, z) => room < 0 && herd.blocks(x + reachX, player.y, z + reachZ, except)
   const free = (x, z) => {
     if (!limit(x, z) || blocked(area.walls, x, player.y, z)) return false
+    // Already touching is no reason to be stuck.
+    if (facing !== null && chest(x, z) && !chest(player.x, player.z)) return false
+    if (animal(x, z) && !animal(player.x, player.z)) return false
     // A swimmer can go over the brink, but cannot walk back up the vertical face.
     const basin = room < 0 && basinAt(x, z, 9)
     if (basin && player.z > basin.z && z < player.z) {
@@ -1542,6 +1741,7 @@ function surface() {
 
 function cameraDistance() {
   if (sea.active) return zoom + 6
+  if (riding) return zoom + 1.4
   if (localSeat && room < 0) {
     const fit = 3.1 / (Math.tan(camera.fov * pi / 360) * camera.aspect)
     return min(zoom * max(1, fit / 7.45), max(6.55, fit))
@@ -1589,8 +1789,10 @@ function look(dt) {
   if (firstPerson && fpActive()) {
     hero.root.visible = false
     boomLength = 0.3
+    const saddle = riding?.seat
+    const eye = saddle ? saddle.y + 0.86 : 1.62
     const level = room < 0 ? waterLevel(focus.x, focus.z) : -Infinity
-    camera.position.set(focus.x, max(focus.y + 1.62, level + 0.4), focus.z)
+    camera.position.set(focus.x, max((saddle ? player.y : focus.y) + eye, level + 0.4), focus.z)
     camera.position.x += sin(yaw) * 0.12
     camera.position.z -= cos(yaw) * 0.12
     camera.rotation.set(-pitch, -yaw, 0, 'YXZ')
@@ -1603,7 +1805,7 @@ function look(dt) {
     target.x = localSeat.center.x
     target.z = localSeat.center.z
     target.y += localSeat.pose === 'cushion' ? 1.5 : 1.18
-  } else target.y += 1.58
+  } else target.y += riding ? 2.15 : 1.58
   const distance = cameraDistance()
   let clearance = distance
   for (let i = 0.24; i <= distance + 0.16; i += 0.16) {
@@ -1620,7 +1822,8 @@ function look(dt) {
   }
   // Retract immediately in tight spaces, then ease back out once the path clears.
   boomLength = min(clearance, damp(boomLength, clearance, 7, dt))
-  hero.root.visible = boomLength > 2.05
+  hero.root.visible = boomLength > (riding ? 2.7 : 2.05)
+  if (riding?.horse.model) riding.horse.model.root.visible = hero.root.visible
   const lift = localSeat ? 0 : sea.active ? 2.74 : room >= 0 ? 0.38 : clamp(1.58 - pitch * 3, 0.6, 1.3)
   target.y += clamp((boomLength - 2.4) * 0.258, 0, lift)
   camera.position.copy(target).addScaledVector(dir, boomLength)
@@ -1692,6 +1895,8 @@ function updateRemotes(dt) {
     }
     const sameRoom = remote.room === room
     if (!sameRoom) {
+      const away = herd.horses[remote.horseId]
+      if (away?.model && away.rider === remote.id) away.model.root.visible = false
       remote.pos.copy(remote.targetPos)
       remote.rotY = remote.targetRotY
       if (remote.avatar.root.parent) remote.avatar.root.removeFromParent()
@@ -1712,6 +1917,23 @@ function updateRemotes(dt) {
       remote.avatar.root.rotation.y = remote.rotY
       remote.avatar.shadow.visible = false
       remote.avatar.update(elapsed, dt, 0, false, false, remote.emote)
+      continue
+    }
+
+    const horse = room < 0 ? herd.horses[remote.horseId] : null
+    if (horse && horse.rider === remote.id) {
+      const before = remote.rotY, height = remote.pos.y
+      if (remote.pos.distanceTo(remote.targetPos) > 25) remote.pos.copy(remote.targetPos)
+      else remote.pos.lerp(remote.targetPos, posAlpha)
+      remote.rotY += angleDifference(remote.targetRotY, remote.rotY) * posAlpha
+      remote.avatar.root.visible = true
+      poseRider(horse, remote.avatar, dt, {
+        pos: remote.pos, rotY: remote.rotY, speed: remote.speed, turn: angleDifference(remote.rotY, before) / max(dt, 0.001),
+        inAir: remote.air, vy: (remote.pos.y - height) / max(dt, 0.001),
+      })
+      horse.x = remote.pos.x
+      horse.z = remote.pos.z
+      horse.rotY = remote.rotY
       continue
     }
 
@@ -1741,7 +1963,7 @@ function updateChatOverlays() {
       id: selfId,
       name: localName || 'Traveler',
       x: player.x,
-      y: player.y,
+      y: player.y + (riding ? 0.75 : 0),
       z: player.z,
       isSelf: true,
       speaking: Boolean(vs.enabled && !vs.muted && vs.speaking),
@@ -1751,7 +1973,7 @@ function updateChatOverlays() {
       id: 'local',
       name: 'Traveler',
       x: player.x,
-      y: player.y,
+      y: player.y + (riding ? 0.75 : 0),
       z: player.z,
       isSelf: true,
       speaking: false,
@@ -1763,7 +1985,7 @@ function updateChatOverlays() {
       id: remote.id,
       name: remote.name,
       x: remote.pos.x,
-      y: remote.pos.y,
+      y: remote.pos.y + (herd.horses[remote.horseId]?.rider === remote.id ? 0.75 : 0),
       z: remote.pos.z,
       isSelf: false,
       speaking: Boolean(remote.voice && !remote.voice.muted && remote.voice.speaking),
@@ -1827,6 +2049,7 @@ function frame(now) {
     area.update(elapsed, player)
     sea.update(elapsed, dt)
     villagers(elapsed, player)
+    herd.idle(elapsed, dt, player, !joinedOnline)
     skyLanterns(elapsed, max(progress.found.length, sharedLanterns.length))
     if (eventBeacon.visible) {
       const done = Boolean(currentWorldEvent?.completed)

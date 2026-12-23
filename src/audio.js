@@ -75,6 +75,28 @@ export function soundscape(button) {
     source.connect(valley)
     source.start()
   }
+  let hoofBuffer
+  // A hoof: a dull knock with a little grit. Volume from 0 to 1.
+  function hoof(speed, volume = 1) {
+    if (!audio || !enabled || volume < 0.03) return
+    if (!hoofBuffer) {
+      const rate = audio.sampleRate
+      hoofBuffer = audio.createBuffer(1, Math.ceil(rate * 0.13), rate)
+      const samples = hoofBuffer.getChannelData(0)
+      let low = 0
+      for (let i = 0; i < samples.length; i++) {
+        const t = i / rate
+        low += 0.16 * (Math.random() * 2 - 1 - low)
+        samples[i] = 1.5 * low * Math.exp(-46 * t) + 0.55 * Math.sin(2 * Math.PI * (92 * t + 2.2 * (1 - Math.exp(-60 * t)))) * Math.exp(-38 * t)
+      }
+    }
+    const source = audio.createBufferSource(), level = audio.createGain()
+    source.buffer = hoofBuffer
+    source.playbackRate.value = 0.9 + Math.random() * 0.3
+    level.gain.value = volume * (0.22 + 0.3 * Math.min(1, speed / 11))
+    source.connect(level).connect(valley)
+    source.start()
+  }
   const melody = [
     293.66, 440, 587.33, 659.25, 554.37, 440, 369.99, 293.66, 246.94, 369.99, 493.88, 587.33, 440, 369.99,
     329.63, 246.94,
@@ -145,6 +167,7 @@ export function soundscape(button) {
   return {
     chime,
     crackle,
+    hoof,
     toll,
     whisper,
     update,

@@ -125,6 +125,9 @@ await storage.init()
 const players = new Map()
 const socketsByPlayerId = new Map()
 const boats = new Map()
+// Horses that are ridden or were left away from their post.
+const horses = new Map()
+const HORSE_HOME_MS = 5 * 60 * 1000
 const sharedLanterns = new Set(storage.getSharedLanterns())
 const moveRateLimits = new Map()
 const chatRateLimits = new Map()
@@ -134,6 +137,7 @@ const emoteRateLimits = new Map()
 const reportRateLimits = new Map()
 const eventRateLimits = new Map()
 const boatRateLimits = new Map()
+const horseRateLimits = new Map()
 let worldEvent = null
 let worldEventClearTimer = null
 let nextSpotIndex = 0
@@ -276,6 +280,38 @@ function getFestivalPayload(lastLitBy = null, lastIndex = null) {
 function getWorldEventPayload() {
   return worldEvent ? { ...worldEvent, participants: [...worldEvent.participants] } : null
 }
+
+function isHorseSpot(p) {
+  return Boolean(p) && ['x', 'z', 'rotY'].every((k) => typeof p[k] === 'number' && Number.isFinite(p[k]))
+}
+
+function horsePayload(horse) {
+  return { id: horse.id, x: horse.x, z: horse.z, rotY: horse.rotY, riderId: horse.riderId }
+}
+
+// Leave a player's horse where it stands. Returns its new state, or null.
+function releaseHorse(player, spot = null) {
+  if (!player || player.horseId === null || player.horseId === undefined) return null
+  const horse = horses.get(player.horseId)
+  player.horseId = null
+  if (!horse || horse.riderId !== player.id) return null
+  if (spot) {
+    horse.x = clamp(spot.x, bounds.west, bounds.east)
+    horse.z = clamp(spot.z, bounds.north, bounds.south)
+    horse.rotY = spot.rotY
+  }
+  horse.riderId = null
+  horse.leftAt = Date.now()
+  return horsePayload(horse)
+}
+
+setInterval(() => {
+  for (const horse of horses.values()) {
+    if (horse.riderId !== null || Date.now() - horse.leftAt < HORSE_HOME_MS) continue
+    horses.delete(horse.id)
+    io.to('joined').emit('horse:state', { id: horse.id, home: true, riderId: null })
+  }
+}, 30000).unref()
 
 function cloneBoat(boat) {
   return {
@@ -584,10 +620,14 @@ io.on('connection', (socket) => {
       storage.incrementStat('totalJoins')
     }
 
+    const strayHorse = releaseHorse(prevPlayer)
+    if (strayHorse) io.to('joined').emit('horse:state', strayHorse)
+
     const playerObj = {
       id,
       name,
       ...state,
+      horseId: null,
       avatar,
       seatId: null,
       emote: null,
@@ -604,6 +644,7 @@ io.on('connection', (socket) => {
       fireworks: fireworks.snapshot(Date.now()),
       players: Array.from(players.values()),
       boats: Array.from(boats.values(), cloneBoat),
+      horses: Array.from(horses.values(), horsePayload),
       festival: getFestivalPayload(),
       worldEvent: getWorldEventPayload(),
       profile: {
@@ -734,6 +775,14 @@ io.on('connection', (socket) => {
     player.room = state.room
     if (state.boatId !== undefined) player.boatId = state.boatId
     if (state.seat !== undefined) player.seat = state.seat
+    const horse = player.horseId !== null ? horses.get(player.horseId) : null
+    if (horse && player.room === -1) {
+      horse.x = player.x
+      horse.z = player.z
+      horse.rotY = player.rotY
+    } else if (horse) {
+      io.to('joined').emit('horse:state', releaseHorse(player))
+    }
     broadcastMove(player)
   })
 
@@ -751,10 +800,56 @@ io.on('connection', (socket) => {
       boatId: player.boatId,
       seat: player.seat,
       seatId: player.seatId,
+      horseId: player.horseId,
     })
 
     updateWorldEventParticipants()
   }
+
+  socket.on('horse:mount', (payload, ack) => {
+    const reply = typeof ack === 'function' ? ack : () => {}
+    const player = getActivePlayer()
+    if (!player) return reply({ ok: false, error: 'Join the valley first.' })
+    if (player.seatId || player.boatId !== null || player.room !== -1)
+      return reply({ ok: false, error: 'You cannot ride from here.' })
+    if (!allowAction(horseRateLimits, player.id, 5000, 10))
+      return reply({ ok: false, error: 'Please wait before riding again.' })
+    const id = payload?.horseId
+    if (!Number.isInteger(id) || id < 0 || id > 63 || !isHorseSpot(payload))
+      return reply({ ok: false, error: 'Invalid horse.' })
+    const known = horses.get(id)
+    if (known && known.riderId !== null && known.riderId !== player.id)
+      return reply({ ok: false, error: 'Someone is riding this horse.' })
+    if (player.horseId !== null && player.horseId !== id) {
+      const left = releaseHorse(player)
+      if (left) io.to('joined').emit('horse:state', left)
+    }
+    const horse = {
+      id,
+      x: clamp(payload.x, bounds.west, bounds.east),
+      z: clamp(payload.z, bounds.north, bounds.south),
+      rotY: payload.rotY,
+      riderId: player.id,
+      leftAt: 0,
+    }
+    horses.set(id, horse)
+    player.horseId = id
+    io.to('joined').emit('horse:state', horsePayload(horse))
+    reply({ ok: true, horse: horsePayload(horse) })
+  })
+
+  socket.on('horse:dismount', (payload, ack) => {
+    const reply = typeof ack === 'function' ? ack : () => {}
+    const player = getActivePlayer()
+    if (!player) return reply({ ok: false, error: 'Join the valley first.' })
+    const left = releaseHorse(player, isHorseSpot(payload) ? payload : null)
+    if (left) {
+      const stand = payload?.stand
+      if (stand && Number.isFinite(stand.x) && Number.isFinite(stand.z)) left.stand = { x: stand.x, z: stand.z, id: player.id }
+      io.to('joined').emit('horse:state', left)
+    }
+    reply({ ok: true })
+  })
 
   socket.on('boat:board', (payload, ack) => {
     const reply = typeof ack === 'function' ? ack : () => {}
@@ -765,6 +860,7 @@ io.on('connection', (socket) => {
     }
 
     if (player.seatId) return reply({ ok: false, error: 'Stand up before boarding.' })
+    if (player.horseId !== null) return reply({ ok: false, error: 'Dismount before boarding.' })
     if (!allowAction(boatRateLimits, player.id, BOAT_BOARD_WINDOW_MS, BOAT_BOARD_MAX)) {
       reply({ ok: false, error: 'Please wait before boarding again.' })
       return
@@ -1175,6 +1271,8 @@ io.on('connection', (socket) => {
     if (!activePlayerId || socketsByPlayerId.get(activePlayerId) !== socket) return
     const player = players.get(activePlayerId)
     const changedBoats = removePlayerFromAllBoats(activePlayerId)
+    const leftHorse = releaseHorse(player)
+    if (leftHorse) io.to('joined').emit('horse:state', leftHorse)
     socketsByPlayerId.delete(activePlayerId)
     players.delete(activePlayerId)
     fireworkRates.delete(activePlayerId)
