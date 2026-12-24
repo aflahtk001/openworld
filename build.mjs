@@ -1,10 +1,12 @@
 import { build } from 'esbuild'
+import { bakedHeights } from './heights.js'
 import { mkdir, readFile, writeFile } from 'node:fs/promises'
 import { createServer } from 'node:http'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 
-export async function bundle() {
+// The live preview works the land out afresh so edits to it show at once.
+export async function bundle({ finished = true } = {}) {
   const result = await build({
     entryPoints: ['src/game.js'],
     bundle: true,
@@ -13,6 +15,7 @@ export async function bundle() {
     minify: true,
     loader: { '.webp': 'dataurl', '.woff2': 'dataurl', '.mp3': 'binary', '.bin': 'binary' },
     outfile: 'game.js',
+    plugins: finished ? [bakedHeights] : [],
   })
   const html = await readFile('src/page.html', 'utf8')
   const licenses = await Promise.all(
@@ -46,7 +49,7 @@ if (isMain) {
     createServer(async (req, res) => {
       if (req.url.startsWith('/favicon')) return res.writeHead(204).end()
       try {
-        const html = await bundle()
+        const html = await bundle({ finished: false })
         res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' })
         res.end(html)
       } catch (err) {

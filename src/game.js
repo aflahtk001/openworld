@@ -25,16 +25,20 @@ import { avatarKey, sanitizeAvatar } from './avatar.js'
 import { wardrobe, saveAvatar } from './wardrobe.js'
 import { GALLOP, TROT, steer } from './horseGait.js'
 import { stable } from './stable.js'
+import { governor, onQuality, pixelRatio, plain, quality, setLevel, softwareRendering } from './quality.js'
+import { seeAll } from './batch.js'
 
 const $ = (id) => document.getElementById(id)
 const canvas = $('world')
-const context = canvas.getContext('webgl2', { antialias: true, powerPreference: 'high-performance' })
+const context = canvas.getContext('webgl2', { antialias: !plain, powerPreference: 'high-performance' })
 if (!context) {
   $('loading').lastElementChild.textContent = 'Enable WebGL 2 in your browser to play.'
   throw new Error('WebGL 2 is unavailable')
 }
+if (quality.choice === 'auto' && quality.level !== 'low' && softwareRendering(context)) setLevel('low')
 const renderer = new T.WebGLRenderer({ canvas, context })
-const camera = new T.PerspectiveCamera(55, 1, 0.065, 1300)
+renderer.debug.checkShaderErrors = false
+const camera = seeAll(new T.PerspectiveCamera(55, 1, 0.065, 1300))
 // First-person view puts the camera at the traveler's eyes. The choice is
 // remembered, but the chase camera still takes over on boats, seats and
 // panoramas, and inside the Hollow whose scares are tuned for it.
@@ -44,8 +48,7 @@ try {
   firstPerson = localStorage.getItem(VIEW_KEY) === 'first'
 } catch {}
 function resize() {
-  const ratio = min(devicePixelRatio, 1.6, Math.sqrt(2600000 / (innerWidth * innerHeight)))
-  renderer.setPixelRatio(ratio)
+  renderer.setPixelRatio(pixelRatio(devicePixelRatio, innerWidth, innerHeight))
   renderer.setSize(innerWidth, innerHeight, false)
   camera.aspect = innerWidth / innerHeight
   camera.fov = firstPerson ? (camera.aspect < 0.85 ? 82 : 75) : camera.aspect < 0.85 ? 70 : 55
@@ -53,6 +56,15 @@ function resize() {
 }
 resize()
 window.addEventListener('resize', resize)
+const pacer = governor(quality.level)
+function applyQuality() {
+  document.documentElement.dataset.graphics = quality.level
+  // A level picked by hand is where automatic control carries on from.
+  if (pacer.level !== quality.level) pacer.reset(quality.level, quality.scale)
+  resize()
+}
+applyQuality()
+onQuality(applyQuality)
 const outside = makeWorld()
 const villagers = guests(outside.scene)
 const skyLanterns = festival(outside.scene)
@@ -1996,11 +2008,13 @@ function updateChatOverlays() {
 
 function frame(now) {
   requestAnimationFrame(frame)
+  const started = performance.now(), gap = now - last
   const dt = min((now - last) / 1000, 0.05)
   last = now
   if (!$('panel').hidden) {
     fireworks.update(false)
     music.follow(null)
+    pacer.rest()
     return
   }
   if (localEmote && localEmoteUntil && performance.now() > localEmoteUntil) {
@@ -2075,10 +2089,16 @@ function frame(now) {
   music.follow(frozen() ? null : area.hunt?.stalker ?? area.hunt?.patrol?.speaker)
   music.update(area.hunt)
   fireworks.update(room < 0 && !panorama && !sea.active)
-  renderer.render(area.scene, camera)
+  if (area.draw) area.draw(renderer, camera)
+  else renderer.render(area.scene, camera)
   updateChatOverlays()
+  if (quality.choice === 'auto' && !document.hidden) {
+    const advice = pacer.step(gap, performance.now() - started)
+    if (advice) setLevel(advice.level, advice.scale)
+  }
   if (!$('loading').hidden) {
     $('loading').hidden = true
+    pacer.rest(4000)
     if (!joinPrompted) {
       joinPrompted = true
       openJoinPrompt()

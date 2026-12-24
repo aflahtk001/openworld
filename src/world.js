@@ -1,6 +1,7 @@
 import * as T from 'three'
 import { buildBenches } from './benches.js'
 import { Builder, V, pi, rand, pick, cos, sin, abs, timber, brick, unlit, paint, stone } from './art.js'
+import { horizon } from './batch.js'
 import { atmosphere } from './atmosphere.js'
 import { islands, bridges, collisionMap, ground, indexWalls } from './land.js'
 import { bounds } from './bounds.js'
@@ -211,7 +212,8 @@ export function makeWorld() {
   const scene = new T.Scene()
   const b = new Builder(scene)
   const walls = collisionMap(b)
-  const updates = [atmosphere(scene)]
+  const air = atmosphere(scene)
+  const updates = [air]
   const boats = []
   islands.forEach((land) => island(b, land))
   bridges.slice(0, 4).forEach((span) => bridge(b, span))
@@ -254,7 +256,7 @@ export function makeWorld() {
     updates.push(boat(b, s * 54, 12, 1.24, boats))
   }
   decorate(b, snow)
-  snow.finish()
+  snow.finish(true)
   for (const span of bridges.slice(4)) bridge(b, span)
   const grain = paint(256, 256, (c, w, h) => {
     c.fillStyle = '#f1f1eb'
@@ -280,14 +282,21 @@ export function makeWorld() {
   buildCastles(b, updates, ground)
   caveEntrance(b)
   buildBenches(b, -1)
-  b.finish()
+  b.finish(true)
   indexWalls(walls)
+  updates.push(horizon(scene))
   return {
     scene,
     walls,
     boats,
     update(time, player) {
       updates.forEach((tick) => tick(time, player))
+    },
+    draw(renderer, camera) {
+      // The mirror has already put everything in its place for this frame.
+      scene.matrixWorldAutoUpdate = !air.mirror(renderer, scene, camera)
+      renderer.render(scene, camera)
+      scene.matrixWorldAutoUpdate = true
     },
   }
 }

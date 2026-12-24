@@ -22,6 +22,7 @@ const meadow = paint(256, 128, (ctx, w, h) => {
   }
 })
 const grass = new T.MeshLambertMaterial({ map: meadow, side: T.DoubleSide, alphaTest: 0.42 })
+grass.userData.weld = true
 export function tuft(b, x, y, z, s) {
   for (let i = 0; i < 3; i++) b.card(x, y + s * 0.42, z, 2 * s, s, 0xffffff, grass, i * 1.05 + sin(x * z))
 }

@@ -1,6 +1,9 @@
 import * as T from 'three'
 import { basinAt, gridStep, shapeBasins, waterLevel } from './headwaters.js'
 import { bounds, valley } from './bounds.js'
+import { settle } from './batch.js'
+import { stored } from './heights.js'
+import { quality } from './quality.js'
 import { northernHeight, heath, woodland, snowWoods } from './north.js'
 import { crossings, landmarks, lodges, outposts, ponds, trails } from './frontier.js'
 
@@ -178,6 +181,23 @@ for (const points of roads) {
       }
   }
 }
+// The same grid lists the level sites and bridges near each spot, in order.
+function nearby(list, box) {
+  const grid = new Map()
+  for (const item of list) {
+    const [w, d] = box(item)
+    for (let i = cell(item.x - w); i <= cell(item.x + w); i++)
+      for (let j = cell(item.z - d); j <= cell(item.z + d); j++) {
+        const key = i + 128 * j
+        if (!grid.has(key)) grid.set(key, [])
+        grid.get(key).push(item)
+      }
+  }
+  return (key) => grid.get(key) ?? none
+}
+const none = []
+const sitesNear = nearby(clearings, ({ radius }) => [radius + 14, radius + 14])
+const spansNear = nearby(crossings, ({ across, d }) => (across ? [d / 2 + 7, 10] : [10, d / 2 + 7]))
 export function roadDistance(x, z) {
   const nearby = segments.get(cell(x) + 128 * cell(z))
   if (!nearby) return 6
@@ -273,13 +293,14 @@ function elevation(x, z) {
       h += shoulder * (0.34 + 0.18 * sin(1.6 * x + z)) - (1 - smooth(distance, 0.9, 2.4)) * 0.12
     }
   }
-  for (const span of crossings) {
+  const spot = cell(x) + 128 * cell(z)
+  for (const span of spansNear(spot)) {
     const side = abs(span.across ? z - span.z : x - span.x)
     const end = abs(abs(span.across ? x - span.x : z - span.z) - span.d / 2)
     if (side < 10 && end < 7) h = mix(span.y, h, smooth(max(side - 3, end), 0.8, 7))
   }
   // Gentle banks connect the old level quays to the new terrain.
-  for (const site of clearings) {
+  for (const site of sitesNear(spot)) {
     if (abs(x - site.x) > site.radius + 14 || abs(z - site.z) > site.radius + 14) continue
     h = mix(site.level, h, smooth(hypot(x - site.x, z - site.z), site.radius, site.radius + 14))
   }
@@ -321,8 +342,9 @@ const step = gridStep
 const cols = (bounds.east - bounds.west) / step
 const rows = (bounds.south - bounds.north) / step
 const stride = cols + 1
-const heights = new Float32Array(stride * (rows + 1))
-for (let j = 0; j <= rows; j++) {
+const heights = stored ?? new Float32Array(stride * (rows + 1))
+export const grid = { heights, stride }
+for (let j = 0; j <= rows && !stored; j++) {
   for (let i = 0; i <= cols; i++) {
     heights[j * stride + i] = elevation(bounds.west + i * step, bounds.north + j * step)
   }
@@ -351,7 +373,7 @@ function gradeTrails() {
       const road = roadDistance(x, z)
       if (road >= 6) continue
       let weight = 1 - smooth(road, 2, 6)
-      for (const site of clearings) {
+      for (const site of sitesNear(cell(x) + 128 * cell(z))) {
         const dx = x - site.x,
           dz = z - site.z
         if (abs(dx) > site.radius + 8 || abs(dz) > site.radius + 8) continue
@@ -360,7 +382,7 @@ function gradeTrails() {
       heights[k] = mix(heights[k], cut[k], weight)
     }
 }
-gradeTrails()
+if (!stored) gradeTrails()
 export function terrainHeight(x, z) {
   const u = clamp((x - bounds.west) / step, 0, cols - 0.0001)
   const v = clamp((z - bounds.north) / step, 0, rows - 0.0001)
@@ -452,7 +474,6 @@ export function terrainMesh(scene, grain, trees) {
     tundra = new T.Color(0xb49a5e),
     packed = new T.Color(0xa2bddb),
     path = new T.Color(0xd2a472)
-  const colors = new Float32Array(heights.length * 3)
   // Bake canopy shade into the terrain so it follows slopes and snowbanks.
   const shade = new Float32Array(heights.length)
   for (const tree of trees) {
@@ -466,125 +487,151 @@ export function terrainMesh(scene, grain, trees) {
         shade[k] = max(shade[k], shadow * 0.58)
       }
   }
-  for (let j = 0; j <= rows; j++)
-    for (let i = 0; i <= cols; i++) {
-      const x = bounds.west + i * step,
-        z = bounds.north + j * step,
-        k = j * stride + i,
-        h = heights[k]
-      const patch =
-        0.49 + 0.23 * sin(x * 0.05 + z * 0.023) + 0.18 * cos(z * 0.116) + 0.08 * sin(x * 0.31 + z * 0.17)
-      color.copy(grass).lerp(meadow, patch)
-      color.lerp(shore, 1 - smooth(h, 0, 1.65))
-      color.lerp(rock, smooth(h, 16, 40))
-      color.lerp(snow, max(winter(x, z), smooth(h + patch * 12, 68, 90)))
-      const road = trackDistance(x, z, roadDistance(x, z))
-      const north = aurora(x, z)
-      color.lerp(drift, north * (0.28 + patch * 0.64))
-      if (z < valley.north && j > 0 && i > 0 && i < cols) {
-        const slope =
-          max(abs(heights[k + 1] - heights[k - 1]), abs(heights[k + stride] - heights[k - stride])) /
-          (2 * step)
-        color.lerp(tundra, heath(x, z, h))
-        color.lerp(slate, smooth(slope + 0.15 * patch, 0.48, 1.08) * smooth(h, 6, 21))
-        color.lerp(snow, smooth(h, 38, 64) * (1 - smooth(slope, 0.65, 1.2)))
-      }
-      const track = (1 - smooth(road, 1.4, 3.6)) * smooth(h, 0.35, 1.2)
-      color.lerp(path, track * (1 - north) * 0.91)
-      color.lerp(packed, track * north)
-      if (north > 0 && road < 5.5)
-        color.lerp(snow, north * smooth(road, 1.5, 3.2) * (1 - smooth(road, 3.2, 5.5)) * 0.77)
-      if (j > 0 && j < rows && basinAt(x, z, 28) && h > 0.4) {
-        const gradient = max(
-          abs(heights[k + 1] - heights[k - 1]),
-          abs(heights[k + stride] - heights[k - stride]),
-        )
-        const water = waterLevel(x, z)
-        if (water > 0) color.lerp(moss, 0.7)
-        color.lerp(slate, smooth(gradient, 1.2, 4.2))
-        if (water > 0)
-          color.lerp(shore, 0.46 * (1 - smooth(abs(h - water), 0, 0.7)) * (1 - smooth(gradient, 2, 5)))
-      }
-      color.multiplyScalar(
-        (1 - shade[k]) * (0.92 + 0.06 * sin(k * 12.353) + 0.056 * sin(x * 0.64 + z * 0.12)),
-      )
-      color.toArray(colors, k * 3)
+  function paintVertex(i, j, target, at) {
+    const x = bounds.west + i * step,
+      z = bounds.north + j * step,
+      k = j * stride + i,
+      h = heights[k]
+    const patch =
+      0.49 + 0.23 * sin(x * 0.05 + z * 0.023) + 0.18 * cos(z * 0.116) + 0.08 * sin(x * 0.31 + z * 0.17)
+    color.copy(grass).lerp(meadow, patch)
+    color.lerp(shore, 1 - smooth(h, 0, 1.65))
+    color.lerp(rock, smooth(h, 16, 40))
+    color.lerp(snow, max(winter(x, z), smooth(h + patch * 12, 68, 90)))
+    const road = trackDistance(x, z, roadDistance(x, z))
+    const north = aurora(x, z)
+    color.lerp(drift, north * (0.28 + patch * 0.64))
+    if (z < valley.north && j > 0 && i > 0 && i < cols) {
+      const slope =
+        max(abs(heights[k + 1] - heights[k - 1]), abs(heights[k + stride] - heights[k - stride])) /
+        (2 * step)
+      color.lerp(tundra, heath(x, z, h))
+      color.lerp(slate, smooth(slope + 0.15 * patch, 0.48, 1.08) * smooth(h, 6, 21))
+      color.lerp(snow, smooth(h, 38, 64) * (1 - smooth(slope, 0.65, 1.2)))
     }
+    const track = (1 - smooth(road, 1.4, 3.6)) * smooth(h, 0.35, 1.2)
+    color.lerp(path, track * (1 - north) * 0.91)
+    color.lerp(packed, track * north)
+    if (north > 0 && road < 5.5)
+      color.lerp(snow, north * smooth(road, 1.5, 3.2) * (1 - smooth(road, 3.2, 5.5)) * 0.77)
+    if (j > 0 && j < rows && basinAt(x, z, 28) && h > 0.4) {
+      const gradient = max(
+        abs(heights[k + 1] - heights[k - 1]),
+        abs(heights[k + stride] - heights[k - stride]),
+      )
+      const water = waterLevel(x, z)
+      if (water > 0) color.lerp(moss, 0.7)
+      color.lerp(slate, smooth(gradient, 1.2, 4.2))
+      if (water > 0)
+        color.lerp(shore, 0.46 * (1 - smooth(abs(h - water), 0, 0.7)) * (1 - smooth(gradient, 2, 5)))
+    }
+    color.multiplyScalar(
+      (1 - shade[k]) * (0.92 + 0.06 * sin(k * 12.353) + 0.056 * sin(x * 0.64 + z * 0.12)),
+    )
+    color.toArray(target, at)
+  }
   const size = 48
   const tiles = []
   for (let j = 0; j < rows; j += size)
     for (let i = 0; i < cols; i += size) {
       const w = min(size, cols - i),
         d = min(size, rows - j)
-      const geometry = new T.PlaneGeometry(w * step, d * step, w, d)
-      geometry.rotateX(-pi / 2)
-      const pos = geometry.attributes.position,
-        uv = geometry.attributes.uv
-      const tint = new Float32Array(pos.count * 3)
-      for (let n = 0; n < pos.count; n++) {
-        const ix = i + (n % (w + 1)),
-          iz = j + Math.floor(n / (w + 1)),
-          k = iz * stride + ix
-        pos.setY(n, heights[k])
-        uv.setXY(n, ix * 0.17, iz * 0.17)
-        tint.set(colors.subarray(k * 3, k * 3 + 3), n * 3)
-      }
-      geometry.setAttribute('color', new T.BufferAttribute(tint, 3))
-      geometry.computeVertexNormals()
-      // Collapse interior vertices for distant tiles. Retain every edge vertex
-      // so neighboring tiles can change detail independently without cracks.
-      const coarse = []
-      const rowWidth = w + 1
-      for (let v = 0; v < d; v += 2)
-        for (let u = 0; u < w; u += 2) {
-          const a = v * rowWidth + u,
-            b = a + 2,
-            c = a + 2 * rowWidth,
-            e = c + 2
-          if (u > 0 && u < w - 2 && v > 0 && v < d - 2) {
-            coarse.push(a, c, b, c, e, b)
-            continue
-          }
-          const ring = [a]
-          if (u === 0) ring.push(a + rowWidth)
-          ring.push(c)
-          if (v === d - 2) ring.push(c + 1)
-          ring.push(e)
-          if (u === w - 2) ring.push(b + rowWidth)
-          ring.push(b)
-          if (v === 0) ring.push(a + 1)
-          ring.push(a)
-          for (let p = 1; p < ring.length; p++) coarse.push(a + rowWidth + 1, ring[p - 1], ring[p])
-        }
-      const mesh = new T.Mesh(geometry, material)
-      mesh.position.set(bounds.west + (i + w / 2) * step, 0, bounds.north + (j + d / 2) * step)
-      for (const track of tracks) {
-        const dx = mesh.position.x - track.cx,
-          dz = mesh.position.z - track.cz
-        if (abs(dx) > (w * step) / 2 + track.w + 2 || abs(dz) > (d * step) / 2 + track.d + 2) continue
-        const coords = new T.BufferAttribute(new Float32Array(pos.count * 2), 2)
-        for (let k = 0; k < pos.count; k++)
-          coords.setXY(k, 0.5 + (dx + pos.getX(k)) / track.span, 0.5 + (dz + pos.getZ(k)) / track.span)
-        geometry.setAttribute('uv1', coords)
-        mesh.material = track.surface
-      }
-      scene.add(mesh)
-      // Preserve the exact waterline on distant ridges and in reflections.
-      const nearWater = basinAt(mesh.position.x, mesh.position.z, (size * step) / 2 + 2)
-      tiles.push({
-        mesh,
-        full: geometry.index,
-        reduced: nearWater ? geometry.index : new T.Uint16BufferAttribute(coarse, 1),
-      })
+      tiles.push({ i, j, w, d, x: bounds.west + (i + w / 2) * step, z: bounds.north + (j + d / 2) * step, mesh: null })
     }
+  // Tiles take shape when they are first needed; the rest follow one by one
+  // while the game is running, so nobody waits for land they cannot see.
+  function build(tile) {
+    const { i, j, w, d } = tile
+    const geometry = new T.PlaneGeometry(w * step, d * step, w, d)
+    geometry.rotateX(-pi / 2)
+    const pos = geometry.attributes.position,
+      uv = geometry.attributes.uv
+    const tint = new Float32Array(pos.count * 3)
+    for (let n = 0; n < pos.count; n++) {
+      const ix = i + (n % (w + 1)),
+        iz = j + Math.floor(n / (w + 1)),
+        k = iz * stride + ix
+      pos.setY(n, heights[k])
+      uv.setXY(n, ix * 0.17, iz * 0.17)
+      paintVertex(ix, iz, tint, n * 3)
+    }
+    geometry.setAttribute('color', new T.BufferAttribute(tint, 3))
+    geometry.computeVertexNormals()
+    // Collapse interior vertices for distant tiles. Retain every edge vertex
+    // so neighboring tiles can change detail independently without cracks.
+    const coarse = []
+    const rowWidth = w + 1
+    for (let v = 0; v < d; v += 2)
+      for (let u = 0; u < w; u += 2) {
+        const a = v * rowWidth + u,
+          b = a + 2,
+          c = a + 2 * rowWidth,
+          e = c + 2
+        if (u > 0 && u < w - 2 && v > 0 && v < d - 2) {
+          coarse.push(a, c, b, c, e, b)
+          continue
+        }
+        const ring = [a]
+        if (u === 0) ring.push(a + rowWidth)
+        ring.push(c)
+        if (v === d - 2) ring.push(c + 1)
+        ring.push(e)
+        if (u === w - 2) ring.push(b + rowWidth)
+        ring.push(b)
+        if (v === 0) ring.push(a + 1)
+        ring.push(a)
+        for (let p = 1; p < ring.length; p++) coarse.push(a + rowWidth + 1, ring[p - 1], ring[p])
+      }
+    const mesh = new T.Mesh(geometry, material)
+    mesh.position.set(bounds.west + (i + w / 2) * step, 0, bounds.north + (j + d / 2) * step)
+    for (const track of tracks) {
+      const dx = mesh.position.x - track.cx,
+        dz = mesh.position.z - track.cz
+      if (abs(dx) > (w * step) / 2 + track.w + 2 || abs(dz) > (d * step) / 2 + track.d + 2) continue
+      const coords = new T.BufferAttribute(new Float32Array(pos.count * 2), 2)
+      for (let k = 0; k < pos.count; k++)
+        coords.setXY(k, 0.5 + (dx + pos.getX(k)) / track.span, 0.5 + (dz + pos.getZ(k)) / track.span)
+      geometry.setAttribute('uv1', coords)
+      mesh.material = track.surface
+    }
+    scene.add(mesh)
+    // Preserve the exact waterline on distant ridges and in reflections.
+    const nearWater = basinAt(mesh.position.x, mesh.position.z, (size * step) / 2 + 2)
+    settle(mesh)
+    tile.mesh = mesh
+    tile.full = geometry.index
+    tile.reduced = nearWater ? geometry.index : new T.Uint16BufferAttribute(coarse, 1)
+  }
+  const last = { x: Infinity, z: Infinity }
+  let missing = tiles.length
   return (time, player) => {
     const horizon = (2.4 / scene.fog.density + step * size) ** 2
-    for (const { mesh, full, reduced } of tiles) {
-      const dx = mesh.position.x - player.x,
-        dz = mesh.position.z - player.z
-      const distance = dx * dx + dz * dz
-      mesh.visible = distance < horizon
-      mesh.geometry.index = distance < 145 * 145 ? full : reduced
+    const arrived = hypot(player.x - last.x, player.z - last.z) > 40
+    last.x = player.x
+    last.z = player.z
+    let next = null, nearest = Infinity
+    for (const tile of tiles) {
+      const distance = (tile.x - player.x) ** 2 + (tile.z - player.z) ** 2
+      if (!tile.mesh) {
+        if (distance < (arrived ? horizon : min(horizon, 240 * 240))) {
+          build(tile)
+          missing--
+        } else {
+          if (distance < nearest) {
+            nearest = distance
+            next = tile
+          }
+          continue
+        }
+      }
+      tile.mesh.visible = distance < horizon
+      tile.mesh.geometry.index = distance < (145 * quality.detail) ** 2 ? tile.full : tile.reduced
+    }
+    if (missing && next) {
+      build(next)
+      next.mesh.visible = nearest < horizon
+      next.mesh.geometry.index = next.reduced
+      missing--
     }
   }
 }

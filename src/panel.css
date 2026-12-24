@@ -653,3 +653,30 @@
     height: clamp(150px, 95dvh - 170px, 286px);
   }
 }
+.graphics {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  margin-top: 16px;
+}
+.graphics span {
+  margin-right: 6px;
+  font-size: 14px;
+  color: #e2e4f2;
+}
+.pause-window .graphics button {
+  width: auto;
+  margin: 0;
+  padding: 8px 14px;
+  font-size: 13px;
+}
+.pause-window .graphics button[aria-checked='true'] {
+  background: var(--gold);
+  color: #1c1d2e;
+}
+.dialog .graphics-note {
+  margin: 6px 0 12px;
+  font-size: 13px;
+}

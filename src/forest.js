@@ -1,5 +1,7 @@
 import * as T from 'three'
 import { bounds, valley } from './bounds.js'
+import { quality } from './quality.js'
+import { settle } from './batch.js'
 import { landmarks, lodges, outposts, trailheads } from './frontier.js'
 import { terrainHeight, roadDistance, winter } from './terrain.js'
 import { generator, noise, treeCover, snowWoods, woodland, trailSetback } from './north.js'
@@ -7,7 +9,7 @@ import { isConifer, coniferModel } from './conifers.js'
 
 const { abs, cos, sin, floor, PI } = Math
 const reserves = [...landmarks.filter((p) => !p.wooded), ...lodges, ...outposts]
-const tile = 48
+const tile = 48, wood = tile * 3
 
 function reserved(x, z) {
   if (reserves.some((p) => (p.x - x) ** 2 + (p.z - z) ** 2 < (p.radius + 2) ** 2)) return true
@@ -340,17 +342,12 @@ export function forest(b, trees, atlas = null) {
     cells.get(key).trees.push(tree)
     b.block(x, z, width * 0.53, width * 0.53, y + 7 * scale, false, kind)
   }
-  for (const cell of cells.values()) {
-    if (!forms.has(cell.kind))
-      forms.set(
-        cell.kind,
-        [0, 1, 2].map((detail) => model(cell.kind, detail)),
-      )
-    const models = forms.get(cell.kind)
-    const conifer = isConifer(cell.kind)
-    const mesh = new T.InstancedMesh(models[0], conifer ? needles : surface, cell.trees.length)
-    cell.trees.forEach(({ x, y, z, scale, width, angle, tint, kind }, i) => {
-      pose.position.set(x - cell.x, y, z - cell.z)
+  function plant(kind, group, x, z, geometry) {
+    const mesh = new T.InstancedMesh(geometry, isConifer(kind) ? needles : surface, group.length)
+    let low = Infinity, high = -Infinity, wide = 0
+    group.forEach((tree, i) => {
+      const { scale, width, angle, tint } = tree
+      pose.position.set(tree.x - x, tree.y, tree.z - z)
       pose.scale.set(width, scale, width)
       pose.rotation.y = angle
       pose.updateMatrix()
@@ -359,25 +356,53 @@ export function forest(b, trees, atlas = null) {
       if (kind === 'maple') color.g *= 0.54 + tint * 0.82
       if (kind === 'larch') color.g *= 0.67 + tint * 0.67
       mesh.setColorAt(i, color)
+      low = Math.min(low, tree.y - 1)
+      high = Math.max(high, tree.y + 14 * scale)
+      wide = Math.max(wide, Math.hypot(tree.x - x, tree.z - z) + 4 * width)
     })
-    mesh.position.set(cell.x, 0, cell.z)
-    mesh.boundingSphere = new T.Sphere(new T.Vector3(0, 25, 0), 55)
-    stands.push({
-      mesh,
-      models,
-      near: cell.kind === 'spruce' ? 33 ** 2 : 52 ** 2,
-      middle: conifer ? 93 ** 2 : 142 ** 2,
-    })
+    mesh.position.set(x, 0, z)
+    settle(mesh)
+    mesh.boundingSphere = new T.Sphere(new T.Vector3(0, (low + high) / 2, 0), Math.hypot(wide, (high - low) / 2))
+    mesh.visible = false
     scene.add(mesh)
+    return mesh
+  }
+  // Neighbouring stands of one species share a single draw call once they are
+  // all far enough away for the simplest shape.
+  const woods = new Map()
+  for (const cell of cells.values()) {
+    const { kind, x, z } = cell
+    if (!forms.has(kind))
+      forms.set(
+        kind,
+        [0, 1, 2].map((detail) => model(kind, detail)),
+      )
+    const models = forms.get(kind)
+    const key = kind + ':' + floor(x / wood) + ':' + floor(z / wood)
+    if (!woods.has(key))
+      woods.set(key, { kind, x: (floor(x / wood) + 0.5) * wood, z: (floor(z / wood) + 0.5) * wood, trees: [], stands: [] })
+    const group = woods.get(key)
+    group.trees.push(...cell.trees)
+    group.stands.push({ mesh: plant(kind, cell.trees, x, z, models[0]), models })
+  }
+  for (const group of woods.values()) {
+    group.near = group.kind === 'spruce' ? 33 : 52
+    group.middle = isConifer(group.kind) ? 93 : 142
+    if (group.stands.length > 1) group.far = plant(group.kind, group.trees, group.x, group.z, forms.get(group.kind)[0])
   }
   return (time, player) => {
     focus.value.copy(player)
     focus.value.y += 1.2
-    const range = (2.14 / scene.fog.density + tile) ** 2
-    for (const { mesh, models, near, middle } of stands) {
-      const d = (player.x - mesh.position.x) ** 2 + (player.z - mesh.position.z) ** 2
-      mesh.visible = d < range
-      if (mesh.visible) mesh.geometry = models[d < near ? 2 : d < middle ? 1 : 0]
+    const range = 2.14 / scene.fog.density + tile
+    for (const { x, z, far, stands, near, middle } of woods.values()) {
+      const away = Math.hypot(Math.max(0, abs(player.x - x) - wood / 2), Math.max(0, abs(player.z - z) - wood / 2))
+      const together = far && away > middle * quality.detail
+      if (far) far.visible = together && away < range
+      for (const { mesh, models } of stands) {
+        const d = Math.hypot(player.x - mesh.position.x, player.z - mesh.position.z)
+        mesh.visible = !together && d < range
+        if (mesh.visible) mesh.geometry = models[d < near * quality.detail ? 2 : d < middle * quality.detail ? 1 : 0]
+      }
     }
   }
 }

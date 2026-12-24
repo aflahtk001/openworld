@@ -1138,3 +1138,8 @@ nav #pttToggle[aria-pressed='true'] {
     max-width: calc(100vw - 24px);
   }
 }
+/* Blurring the moving picture behind each panel is slow on weaker devices. */
+:root[data-graphics='low'] *,
+:root[data-graphics='medium'] * {
+  backdrop-filter: none !important;
+}

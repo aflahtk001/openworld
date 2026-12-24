@@ -1,6 +1,8 @@
 import * as T from 'three'
 import blossoms from '../assets/blossom.webp'
 import horizon from '../assets/horizon.webp'
+import { assemble } from './batch.js'
+import { plain } from './quality.js'
 
 let seed = 834671
 export function rand(min = 0, max = 1) {
@@ -26,7 +28,7 @@ export function paint(w, h, draw) {
   const tex = new T.CanvasTexture(canvas)
   tex.colorSpace = T.SRGBColorSpace
   tex.wrapS = tex.wrapT = T.RepeatWrapping
-  tex.anisotropy = 8
+  tex.anisotropy = plain ? 2 : 8
   return tex
 }
 
@@ -195,6 +197,8 @@ export const pool = new T.MeshBasicMaterial({
   depthWrite: false,
   fog: false,
 })
+// Surfaces whose pieces may be welded together.
+for (const material of [solid, unlit, timber, brick, panes, lamp, shade, pool]) material.userData.weld = true
 const cube = new T.BoxGeometry()
 const globe = new T.SphereGeometry(0.5, 12, 9)
 const bead = new T.IcosahedronGeometry(0.5, 0)
@@ -264,28 +268,9 @@ export class Builder {
       new T.Quaternion().setFromUnitVectors(up, dir.normalize()),
     )
   }
-  finish() {
-    for (const { geometry, material, matrices, colors } of this.batches.values()) {
-      // Keep small batches together. Group larger ones by location so trees
-      // behind the camera don't render just because a distant tree is visible.
-      const partition =
-        (geometry.index?.count ?? geometry.attributes.position.count) * matrices.length > 54000
-      const cells = new Map()
-      for (let i = 0; i < matrices.length; i++) {
-        const e = matrices[i].elements
-        const key = partition ? Math.round(e[12] / 168) + 100 * Math.round(e[14] / 168) : 0
-        if (!cells.has(key)) cells.set(key, [])
-        cells.get(key).push(i)
-      }
-      for (const cell of cells.values()) {
-        const mesh = new T.InstancedMesh(geometry, material, cell.length)
-        cell.forEach((source, i) => {
-          mesh.setMatrixAt(i, matrices[source])
-          mesh.setColorAt(i, tint.set(colors[source]))
-        })
-        this.group.add(mesh)
-      }
-    }
+  /** `spread` marks scenery that covers the land rather than one small model. */
+  finish(spread = false) {
+    for (const mesh of assemble(this.batches.values(), spread)) this.group.add(mesh)
     this.batches.clear()
     if (this.lights.length) this.group.add(lightSprites(this.lights))
   }

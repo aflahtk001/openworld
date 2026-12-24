@@ -1,3 +1,4 @@
+import { chooseQuality, levels, quality } from './quality.js'
 import { islands, bridges, destinations, spirits, doors } from './land.js'
 import { benches } from './seating.js'
 import { bounds, terrainHeight, winter, roads } from './terrain.js'
@@ -519,11 +520,43 @@ export function interfacePanels({
         <span>Zoom camera</span><b>Scroll</b><span>Map and teleport</span><b>M</b>
         <span>Sound · Pause</span><b>F · Esc</b>
       </div>
+      <div class="graphics" role="radiogroup" aria-label="Graphics quality"><span>Graphics</span>${['auto', ...levels]
+        .map((name) => `<button type="button" role="radio" data-quality="${name}" aria-checked="${quality.choice === name}">${name[0].toUpperCase() + name.slice(1)}</button>`)
+        .join('')}</div>
+      <p class="graphics-note"></p>
       <button class="primary" id="resume">Resume exploring</button>
       <button id="goMap">World map</button>
       <button id="return">Return to King’s Landing</button>
       <button id="resetProgress" class="reset-btn">Reset local progress</button>
       </div>`)
+    const note = panel.querySelector('.graphics-note')
+    const choices = [...panel.querySelectorAll('[data-quality]')]
+    const explain = () => {
+      note.textContent = quality.choice === 'auto'
+        ? `Adjusts to your device. Now: ${quality.level}.`
+        : 'Fixed. Choose Auto if the game feels slow.'
+      for (const choice of choices) {
+        const on = choice.dataset.quality === quality.choice
+        choice.setAttribute('aria-checked', on)
+        choice.tabIndex = on ? 0 : -1
+      }
+    }
+    choices.forEach((choice, i) => {
+      choice.onclick = () => {
+        chooseQuality(choice.dataset.quality)
+        explain()
+      }
+      choice.onkeydown = (e) => {
+        const step = { ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1 }[e.key]
+        if (!step) return
+        e.preventDefault()
+        e.stopPropagation()
+        const next = choices[(i + step + choices.length) % choices.length]
+        next.click()
+        next.focus()
+      }
+    })
+    explain()
     $('resume').onclick = close
     $('goMap').onclick = map
     $('return').onclick = () => {

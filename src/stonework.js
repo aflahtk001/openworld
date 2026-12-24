@@ -1,6 +1,7 @@
 import * as T from 'three'
 import { V, paint, pi, sin, cos, abs, max, min, hypot, solid, unlit } from './art.js'
 import { generator } from './north.js'
+import { plain } from './quality.js'
 
 // Castle parts: weathered stone, slate, timber and glass, and the towers,
 // walls and gates made from them. Everything here has its own random stream,
@@ -15,18 +16,21 @@ function surface(size, strength, draw) {
   height.width = height.height = size
   const h = height.getContext('2d', { willReadFrequently: true })
   const map = paint(size, size, (c) => draw(c, h, size))
-  const from = h.getImageData(0, 0, size, size).data
+  if (plain) return { map }
+  const from = new Uint32Array(h.getImageData(0, 0, size, size).data.buffer)
   const normalMap = paint(size, size, (c) => {
-    const out = c.createImageData(size, size)
-    const at = (x, y) => from[4 * (((y + size) % size) * size + ((x + size) % size))] / 255
+    const out = c.createImageData(size, size), { data } = out
+    // Sizes are powers of two, so a mask wraps round the edges.
+    const edge = size - 1
+    const at = (x, y) => (from[(y & edge) * size + (x & edge)] & 255) / 255
     for (let y = 0; y < size; y++)
       for (let x = 0; x < size; x++) {
         const dx = (at(x - 1, y) - at(x + 1, y)) * strength, dy = (at(x, y + 1) - at(x, y - 1)) * strength
-        const n = 127 / hypot(dx, dy, 1), i = 4 * (y * size + x)
-        out.data[i] = 128 + dx * n
-        out.data[i + 1] = 128 + dy * n
-        out.data[i + 2] = 128 + n
-        out.data[i + 3] = 255
+        const n = 127 / Math.sqrt(dx * dx + dy * dy + 1), i = 4 * (y * size + x)
+        data[i] = 128 + dx * n
+        data[i + 1] = 128 + dy * n
+        data[i + 2] = 128 + n
+        data[i + 3] = 255
       }
     c.putImageData(out, 0, 0)
   })
@@ -146,7 +150,8 @@ const straw = surface(256, 1.8, (c, h, size) => {
  */
 let kinds = 0
 function fitted(textures, tile, round = false, bump = 1) {
-  const material = new T.MeshLambertMaterial({ ...textures, normalScale: new T.Vector2(bump, bump) })
+  const material = new T.MeshLambertMaterial(plain ? { map: textures.map } : { ...textures, normalScale: new T.Vector2(bump, bump) })
+  material.userData = { weld: true, fit: { tile, round } }
   const key = 'fitted' + kinds++
   material.customProgramCacheKey = () => key
   material.onBeforeCompile = (shader) => {
@@ -165,7 +170,7 @@ function fitted(textures, tile, round = false, bump = 1) {
       ${spread}
       fit = (fit + ${round ? 'vec2(0., shift.y)' : 'shift'}) / ${tile.toFixed(2)};
       vMapUv = fit;
-      vNormalMapUv = fit;`)
+      ${plain ? '' : 'vNormalMapUv = fit;'}`)
   }
   return material
 }
@@ -227,6 +232,7 @@ export const rose = new T.MeshBasicMaterial({ transparent: true, alphaTest: 0.5,
   for (let i = 0; i < 8; i++) disc(18, jewels[i % 5], 44 * cos((i * pi) / 4), 44 * sin((i * pi) / 4))
   disc(24, '#f6e2a4')
 }) })
+for (const material of [leaded, stained, rose]) material.userData.weld = true
 
 // House colours. Each device is plain and invented for this land.
 const devices = [

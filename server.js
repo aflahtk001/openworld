@@ -2,8 +2,8 @@ import { fireworkRegistry } from './src/fireworkRegistry.js'
 import { nearbySeating } from './src/seating.js'
 import { createHmac, timingSafeEqual } from 'node:crypto'
 import { readFileSync } from 'node:fs'
-import { readFile } from 'node:fs/promises'
 import { createServer } from 'node:http'
+import { pageStore } from './page.js'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { Server } from 'socket.io'
@@ -147,15 +147,17 @@ function clamp(v, lo, hi) {
   return v < lo ? lo : v > hi ? hi : v
 }
 
-async function getIndexHtml() {
+const page = pageStore(DIST_HTML)
+async function getPage(encodings) {
   try {
-    return await readFile(DIST_HTML, 'utf8')
+    return await page.get(encodings)
   } catch (err) {
     if (err?.code !== 'ENOENT') throw err
     pendingBuild ??= buildDist().finally(() => {
       pendingBuild = null
     })
-    return await pendingBuild
+    await pendingBuild
+    return await page.get(encodings)
   }
 }
 
@@ -448,15 +450,22 @@ const httpServer = createServer(async (req, res) => {
 
   if ((req.method === 'GET' || req.method === 'HEAD') && pathname === '/') {
     try {
-      const html = await getIndexHtml()
-      res.writeHead(
-        200,
-        securityHeaders({
-          'Content-Type': 'text/html; charset=utf-8',
-          'Cache-Control': 'no-store',
-        }),
-      )
-      res.end(req.method === 'HEAD' ? undefined : html)
+      const { body, encoding, etag } = await getPage(req.headers['accept-encoding'])
+      // Browsers keep the game but ask each visit whether it has changed.
+      const headers = securityHeaders({
+        'Content-Type': 'text/html; charset=utf-8',
+        'Cache-Control': 'no-cache',
+        Vary: 'Accept-Encoding',
+        ETag: etag,
+        ...(encoding && { 'Content-Encoding': encoding }),
+      })
+      if (req.headers['if-none-match']?.split(/\s*,\s*/).includes(etag)) {
+        res.writeHead(304, headers)
+        res.end()
+        return
+      }
+      res.writeHead(200, { ...headers, 'Content-Length': body.length })
+      res.end(req.method === 'HEAD' ? undefined : body)
     } catch (err) {
       res.writeHead(500, securityHeaders({ 'Content-Type': 'text/plain; charset=utf-8' }))
       res.end(err?.message || 'Failed to serve game')

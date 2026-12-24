@@ -1,3 +1,4 @@
+import { quality } from './quality.js'
 import { createHorse } from './horse.js'
 import { blocked, bridges, doors, ground, home } from './land.js'
 import { waterLevel } from './headwaters.js'
@@ -126,7 +127,7 @@ export function stable(scene, walls) {
       if (h.rider !== null) continue
       const d = hypot(h.x - player.x, h.z - player.z)
       if (local && h.left !== null && t - h.left > HOME_AFTER && d > 60) leave(h.id, null)
-      if (d > NEAR) {
+      if (d > Math.min(NEAR, quality.crowd)) {
         if (h.model) h.model.root.visible = false
         continue
       }

@@ -2,6 +2,7 @@ import * as T from 'three'
 import { Reflector } from 'three/addons/objects/Reflector.js'
 import { skyImage, paint, rand, pi, cos, sin, clamp } from './art.js'
 import { aurora, winter } from './terrain.js'
+import { onQuality, quality } from './quality.js'
 
 function makeSky() {
   const sky = new T.Mesh(
@@ -117,7 +118,7 @@ function makeWater() {
         vec2 ripple=(a+.65*b-.825);
         ripple.y+=sin(p.x*1.6+time+sin(p.y*5.))*.16;
         uv+=ripple*vec2(.024,.078)*min(1.,14./dist+.32);
-        vec3 reflected=texture2D(tDiffuse,clamp(uv,.001,.999)).rgb;
+        vec3 reflected=sRGBTransferEOTF(texture2D(tDiffuse,clamp(uv,.001,.999))).rgb;
         float angle=clamp(1.-cameraPosition.y/dist,0.,1.);
         vec3 sea=mix(vec3(.003,.17,.23),vec3(.014,.045,.15),angle);
         vec3 col=sea*(1.+ripple.y*.38)+reflected*vec3(.89,.81,.87)*(.35+.51*angle);
@@ -140,6 +141,58 @@ function makeWater() {
     shader,
   })
   water.rotation.x = -pi / 2
+  // Draw the sea after the land, and ask the graphics chip whether any of it
+  // showed. The costly second view of the world is skipped while it is hidden.
+  water.renderOrder = 1
+  const reflect = water.onBeforeRender
+  const target = water.getRenderTarget()
+  // Paint the mirror in the same colour format as the screen. With any other,
+  // every surface in the world needs a second shader and swaps twice a frame.
+  target.isXRRenderTarget = true
+  target.texture.type = T.UnsignedByteType
+  target.texture.colorSpace = T.SRGBColorSpace
+  let query = null, waiting = false, showing = true, turn = 0
+  function resize() {
+    target.setSize(Math.round(960 * quality.mirror), Math.round(540 * quality.mirror))
+    for (const layer of [1, 2]) {
+      if (layer > 2 - quality.mirrored) water.camera.layers.enable(layer)
+      else water.camera.layers.disable(layer)
+    }
+    turn = 0
+  }
+  resize()
+  onQuality(resize)
+  // Painted ahead of the main picture, never inside it: a nested pass makes
+  // the renderer think the lights changed and prepare every surface again.
+  water.mirror = (renderer, scene, camera) => {
+    const gl = renderer.getContext()
+    query ??= gl.createQuery()
+    if (waiting && gl.getQueryParameter(query, gl.QUERY_RESULT_AVAILABLE)) {
+      const seen = gl.getQueryParameter(query, gl.QUERY_RESULT) > 0
+      if (seen && !showing) turn = 0
+      showing = seen
+      waiting = false
+    }
+    // From a mountain top the far-off reflections hardly move.
+    const every = camera.position.y > 40 ? Math.max(3, quality.every * 2) : quality.every
+    if (!showing || turn++ % every !== 0) return false
+    camera.updateMatrixWorld()
+    reflect.call(water, renderer, scene, camera)
+    return true
+  }
+  water.onBeforeRender = (renderer) => {
+    const gl = renderer.getContext()
+    if (waiting || !query) return
+    gl.beginQuery(gl.ANY_SAMPLES_PASSED_CONSERVATIVE, query)
+    water.userData.asking = true
+  }
+  water.onAfterRender = (renderer) => {
+    if (!water.userData.asking) return
+    const gl = renderer.getContext()
+    gl.endQuery(gl.ANY_SAMPLES_PASSED_CONSERVATIVE)
+    water.userData.asking = false
+    waiting = true
+  }
   return water
 }
 
@@ -227,7 +280,7 @@ export function atmosphere(scene) {
   function wrap(x, period) {
     return x - period * Math.floor(x / period)
   }
-  return (time, player) => {
+  function tick(time, player) {
     glide(time)
     const snow = winter(player.x, player.z)
     const night = aurora(player.x, player.z)
@@ -242,7 +295,7 @@ export function atmosphere(scene) {
     const rural = clamp((Math.hypot(player.x, player.z) - 55) / 80, 0, 1)
     sky.material.uniforms.winter.value = snow
     const haze = 0.0073 - 0.0037 * rural + 0.0021 * snow + 0.00045 * night
-    scene.fog.density = T.MathUtils.lerp(haze, 0.00205, altitude)
+    scene.fog.density = T.MathUtils.lerp(haze, 0.00205, altitude) * quality.haze
     water.material.uniforms.range.value = 1.65 / scene.fog.density
     water.material.uniforms.time.value = time
     if (ice !== snow > 0.55) {
@@ -250,7 +303,7 @@ export function atmosphere(scene) {
       flakes.forEach((f, i) => petals.setColorAt(i, new T.Color(ice ? 0xfffaff : 0xffafd5)))
       petals.instanceColor.needsUpdate = true
     }
-    petals.count = Math.round(420 * (1 - rural * (1 - snow)))
+    petals.count = Math.round(420 * quality.petals * (1 - rural * (1 - snow)))
     for (let i = 0; i < petals.count; i++) {
       const f = flakes[i]
       const t = time * f.v
@@ -268,4 +321,6 @@ export function atmosphere(scene) {
     }
     petals.instanceMatrix.needsUpdate = true
   }
+  tick.mirror = water.mirror
+  return tick
 }

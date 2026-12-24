@@ -1,6 +1,7 @@
 import * as T from 'three'
 import { Builder, pi, sin, cos, unlit, V, rand, pick } from './art.js'
 import { ground } from './land.js'
+import { quality } from './quality.js'
 import { snowOffset } from './terrain.js'
 import { traveler } from './traveler.js'
 import { randomAvatar } from './avatar.js'
@@ -85,8 +86,12 @@ export function guests(scene, dance = false) {
         const dt = last === null ? 0 : Math.min(0.1, t - last)
         last = t
         const away = Math.hypot(player.x - state.at.x, player.z - state.at.z)
-        const visible = away < 115
-        person.root.visible = person.shadow.visible = visible
+        const visible = away < quality.crowd
+        // Someone out of sight costs nothing at all.
+        if (visible !== Boolean(person.root.parent)) {
+          if (visible) scene.add(person.root, person.shadow)
+          else scene.remove(person.root, person.shadow)
+        }
         if (!visible) return
         let speed = 0
         const goal = ends[state.goal]
